@@ -23,7 +23,6 @@
 #include "shundoc.h"
 #include "vssym32.h"
 #include "startids.h"
-#include "../Inc/Win98Folders.h"
 #include "debug.h"
 #include <immersive/ImmersiveInit.h>
 #include <immersive/Touchpad.h>
@@ -478,18 +477,36 @@ HMENU Win98ExplorerMenu(UINT id)
     return popup;
 }
 
+// The commands of Windows 98's Start menu that today's Windows does otherwise.
+// FALSE for any other command.
 BOOL Win98StartCommand(HWND hwnd, UINT command)
 {
-    typedef BOOL (WINAPI *Command)(HWND, UINT);
-    static Command run;
-    return Win98Entry(run, "Win98StartCommand") && run(hwnd, command);
-}
-
-BOOL Win98StartChecked(UINT command)
-{
-    typedef BOOL (WINAPI *Checked)(UINT);
-    static Checked ticked;
-    return Win98Entry(ticked, "Win98StartChecked") && ticked(command);
+    switch (command)
+    {
+    case IDM_SUSPEND:
+    {
+        typedef BOOLEAN (WINAPI *Suspend)(BOOLEAN, BOOLEAN, BOOLEAN);
+        HMODULE power = LoadLibraryW(L"powrprof.dll");
+        Suspend suspend = power ? reinterpret_cast<Suspend>(GetProcAddress(power, "SetSuspendState")) : NULL;
+        if (suspend)
+            suspend(FALSE, FALSE, FALSE);
+        return TRUE;
+    }
+    case IDM_UPDATEWIZARD:
+        ShellExecuteW(hwnd, NULL, L"ms-settings:windowsupdate", NULL, NULL, SW_SHOWNORMAL);
+        return TRUE;
+    case IDM_DESKTOPHTML_CUSTOMIZE:
+        ShellExecuteW(hwnd, NULL, L"ms-settings:personalization", NULL, NULL, SW_SHOWNORMAL);
+        return TRUE;
+    case IDM_DESKTOPHTML_UPDATE:
+        if (v_hwndDesktop)
+            PostMessage(v_hwndDesktop, WM_USER + 93 /* DTM_UPDATENOW */, 0, 0);
+        return TRUE;
+    case IDM_FOLDERPROPERTIES:
+        ShellExecuteW(hwnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 DWORD _GetDefaultTVSDFlags()
@@ -7044,16 +7061,6 @@ LRESULT CTray::v_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return lres;
 }
 
-// A Windows 98 dialog from the folder windows' library; FALSE when it is not
-// there or cannot show it, and Windows' own is to be used.
-static BOOL Win98Dialog(LPCSTR name, HWND hwnd, LPCWSTR directory)
-{
-    typedef BOOL (WINAPI *Dialog)(HWND, LPCWSTR);
-    HMODULE folders = GetModuleHandleW(WIN98_FOLDERS_DLL);
-    Dialog dialog = folders ? reinterpret_cast<Dialog>(GetProcAddress(folders, name)) : NULL;
-    return dialog && dialog(hwnd, directory);
-}
-
 void CTray::_DoExitWindows(HWND hwnd)
 {
     static BOOL s_fShellShutdown = FALSE;
@@ -7078,8 +7085,7 @@ void CTray::_DoExitWindows(HWND hwnd)
         _SaveTrayAndDesktop();
 
         _uModalMode = MM_SHUTDOWN;
-        if (!Win98Dialog("Win98ShutDownDialog", hwnd, NULL))
-            ExitWindowsDialog(hwnd);
+        ExitWindowsDialog(hwnd);
 
         // NB User can have problems if the focus is forcebly changed to the desktop while
         // shutting down since it tries to serialize the whole process by making windows sys-modal.
@@ -7432,9 +7438,7 @@ UseWorkingDir:
     else
         lpszPrompt = NULL;
 
-    // The plain Run dialog is Windows 98's own when the folder windows are there.
-    if (idTitle || idPrompt || !Win98Dialog("Win98RunDialog", hwnd, szWorkingDir))
-        RunFileDlg(hwnd, hIcon, szWorkingDir, lpszTitle, lpszPrompt, dwFlags);
+    RunFileDlg(hwnd, hIcon, szWorkingDir, lpszTitle, lpszPrompt, dwFlags);
 }
 
 BOOL CTray::SavePosEnumProc(HWND hwnd, LPARAM lParam)
@@ -7887,30 +7891,6 @@ void CTray::_RunDlg()
 
         SHQueueUserWorkItem(RunDlgThreadProc, NULL, 0, 0, NULL, NULL, TPS_LONGEXECTIME | TPS_DEMANDTHREAD);
     }
-}
-
-// Hosts the folder windows inside this process, as Explorer hosts its own:
-// Windows' folder window host, in ExplorerEx's ExplorerFrame.dll, then hands
-// the library the folders Windows opens.
-void StartFolderWindowHost()
-{
-    HMODULE hFolders = LoadWin98Library();
-    if (!hFolders)
-        return;
-    typedef HRESULT (WINAPI *PFNSTART)();
-    PFNSTART pfnStart = reinterpret_cast<PFNSTART>(GetProcAddress(hFolders, "Win98StartFolderHost"));
-    if (pfnStart)
-        pfnStart();
-}
-
-// Opens a folder in the folder windows hosted in this process. Returns FALSE to
-// let the caller open Explorer as before.
-static BOOL OpenWin98Folder(PCWSTR pszTarget)
-{
-    typedef HRESULT (WINAPI *PFNOPEN)(PCWSTR, BOOL);
-    static PFNOPEN pfnOpen;
-    return Win98Entry(pfnOpen, "Win98OpenFolder") &&
-        SUCCEEDED(pfnOpen(pszTarget, TRUE)); // Win+E: with the folder tree
 }
 
 void CTray::_ExploreCommonStartMenu(BOOL bExplore)
@@ -8390,10 +8370,9 @@ void CTray::_Command(UINT idCmd)
 {
     INSTRUMENT_ONCOMMAND(SHCNFI_TRAYCOMMAND, _hwnd, idCmd);
 
-    // 98's Start menu: Suspend (409), Windows Update (414), Active Desktop
-    // (552 to 554) and Folder Options (555)
-    if (_fWin98 && (idCmd == 409 || idCmd == 414 || (idCmd >= 552 && idCmd <= 555)) &&
-        Win98ExplorerFiles() && Win98StartCommand(_hwnd, idCmd))
+    // 98's Start menu: Suspend (409), Windows Update (414), Customize my Desktop
+    // and Update Now (552, 553) and Folder Options (555)
+    if (_fWin98 && Win98ExplorerFiles() && Win98StartCommand(_hwnd, idCmd))
     {
         return;
     }
@@ -8948,8 +8927,7 @@ void CTray::_HandleGlobalHotkey(WPARAM wParam)
         break;
 
     case GHID_EXPLORER:
-        if (!OpenWin98Folder(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"))
-            _ShowFolder(_hwnd, CSIDL_DRIVES, COF_CREATENEWWINDOW | COF_EXPLORE);
+        _ShowFolder(_hwnd, CSIDL_DRIVES, COF_CREATENEWWINDOW | COF_EXPLORE);
         break;
 
     case GHID_FINDFILES:

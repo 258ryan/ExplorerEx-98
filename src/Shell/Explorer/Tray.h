@@ -71,10 +71,9 @@ BOOL Win98File(LPCWSTR name, LPWSTR path /* MAX_PATH */);
 HMODULE Win98ExplorerFiles();
 // One of that file's menus (its first popup), or NULL.
 HMENU Win98ExplorerMenu(UINT id);
-// Start menu commands the folder windows' library carries out, and whether one
-// is ticked.
+// Start menu commands of Windows 98 that ExplorerEx carries out itself; FALSE
+// for any other command.
 BOOL Win98StartCommand(HWND hwnd, UINT command);
-BOOL Win98StartChecked(UINT command);
 // Bit 0x0020 is retired; old saved values are ignored and cleared on save.
 // Use a fresh bit so the retired implementation cannot enable this preference.
 #define TVSD_16COLORTRAY         0x0040

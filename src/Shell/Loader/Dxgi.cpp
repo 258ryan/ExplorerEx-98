@@ -3,7 +3,6 @@
 #include <strsafe.h>
 #include <KNSoft/SlimDetours/SlimDetours.h>
 #include "LoaderCommon.h"
-#include "../Inc/Win98Folders.h"
 
 #pragma comment(lib, "KNSoft.SlimDetours.lib")
 
@@ -17,6 +16,7 @@ static volatile LONG g_bootstrapThread;
 static CreateDesktopAndTrayFn g_originalCreate;
 static CreateDesktopAndTrayFn g_replacementCreate;
 static InitializeExplorerExFn g_initialize;
+static HMODULE g_payload; // ExplorerEx.dll, pinned once the hook is in place
 
 static void Report(PCWSTR operation, HRESULT hr)
 {
@@ -280,30 +280,21 @@ static HRESULT InstallImmersiveMenuHooks(PCWSTR directory)
 
 // Windows' Explorer runs shell32's SHDesktopMessageLoop (ordinal 201) on the
 // desktop it was given. That loop knows only Windows' own desktop object, so for
-// the Windows 98 desktop the library's loop runs instead.
+// ExplorerEx's desktop, ExplorerEx's own loop runs instead.
 using DesktopLoopFn = BOOL (WINAPI*)(HANDLE desktop);
 static DesktopLoopFn g_originalDesktopLoop;
 
 static BOOL WINAPI DesktopMessageLoopHook(HANDLE desktop)
 {
     static DesktopLoopFn isOurs, loop;
-    if (Win98Entry(isOurs, "Win98IsDesktop") && Win98Entry(loop, "Win98DesktopMessageLoop") && isOurs(desktop))
+    if (g_payload && !isOurs)
+    {
+        isOurs = reinterpret_cast<DesktopLoopFn>(GetProcAddress(g_payload, "ExplorerExIsDesktop"));
+        loop = reinterpret_cast<DesktopLoopFn>(GetProcAddress(g_payload, "ExplorerExDesktopMessageLoop"));
+    }
+    if (isOurs && loop && isOurs(desktop))
         return loop(desktop);
     return g_originalDesktopLoop(desktop);
-}
-
-// shell32's SHFindFiles: Start's Find, Windows+F and whatever else in Explorer
-// asks for Find get the Windows 98 Find window.
-using FindFilesFn = BOOL (WINAPI*)(const void* folder, const void* saved);
-static FindFilesFn g_originalFindFiles;
-
-static BOOL WINAPI FindFilesHook(const void* folder, const void* saved)
-{
-    using FindFn = HRESULT (WINAPI*)(const void* folder);
-    static FindFn find;
-    if (!saved && Win98Entry(find, "Win98Find") && find(folder) == S_OK)
-        return TRUE;
-    return g_originalFindFiles(folder, saved);
 }
 
 // Hooks one of shell32's exports, by name or ordinal.
@@ -390,13 +381,12 @@ static HRESULT InstallExplorerHook()
         reinterpret_cast<PVOID>(&CreateDesktopAndTrayHook));
     if (SUCCEEDED(hr))
     {
+        g_payload = payload;
         Report(L"CreateDesktopAndTray hook installed", hr);
         HRESULT desktopLoop = HookShell32(MAKEINTRESOURCEA(201), &g_originalDesktopLoop,
             &DesktopMessageLoopHook);
         Report(SUCCEEDED(desktopLoop) ? L"desktop message loop hook installed" :
             L"desktop message loop hook not installed", desktopLoop);
-        HRESULT findHook = HookShell32("SHFindFiles", &g_originalFindFiles, &FindFilesHook);
-        Report(SUCCEEDED(findHook) ? L"Find hook installed" : L"Find hook not installed", findHook);
         // Optional and independent: a failure leaves ExplorerEx fully working.
         HRESULT shell32Fixes = InstallShell32Fixes(directory);
         if (FAILED(shell32Fixes))

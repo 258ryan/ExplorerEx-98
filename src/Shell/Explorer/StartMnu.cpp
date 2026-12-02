@@ -1064,7 +1064,7 @@ HMENU GetStaticStartMenu(BOOL fEdit)
         {
             DeleteMenu(hStartMenu, 409, MF_BYCOMMAND);  // Suspend
         }
-        CheckMenuItem(hStartMenu, 554, MF_BYCOMMAND | (Win98StartChecked(554) ? MF_CHECKED : MF_UNCHECKED));
+        DeleteMenu(hStartMenu, 554, MF_BYCOMMAND);  // View as Web Page: no Active Desktop
         if (SHRestricted(REST_NOSETFOLDERS) || SHRestricted(REST_NOFOLDEROPTIONS))
         {
             DeleteMenu(hStartMenu, 555, MF_BYCOMMAND);  // Folder Options

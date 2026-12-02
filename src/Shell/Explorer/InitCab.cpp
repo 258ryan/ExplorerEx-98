@@ -1194,8 +1194,6 @@ STDAPI_(int) ModuleEntry()
 }
 #endif
 
-void StartFolderWindowHost(); // Tray.cpp
-
 #ifdef EXEX_DLL
 extern "C" __declspec(dllexport)
 #endif
@@ -1214,8 +1212,6 @@ HANDLE CreateDesktopAndTray()
         {
             // cache the handle to the desktop...
             hDesktop = SHCreateDesktop(c_tray.GetDeskTray());
-            if (hDesktop)
-                StartFolderWindowHost(); // folder windows live in the shell process
 #ifdef EXEX_DLL
             if (hDesktop)
                 PostMessage(v_hwndTray, TM_SHOWTRAYBALLOON, TRUE, 0);
