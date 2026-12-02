@@ -204,6 +204,9 @@
     <ClInclude Include="Desktop.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="FolderWindow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Tray.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -390,6 +393,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Desktop.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="FolderWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\Inc\DllLoad.cpp">

@@ -1,0 +1,986 @@
+#include "pch.h"
+#include "cabinet.h"
+#include "FolderWindow.h"
+#include <shldisp.h>     // IAutoComplete2
+
+// ExplorerEx's folder window. The frame is the shell browser (IShellBrowser)
+// that the folder's own view lives in; menus are merged with the view's in the
+// way Windows' shell defines (InsertMenusSB / SetMenuSB and the FCIDM_ ranges),
+// so the view adds its own File, Edit and View commands.
+
+#define FOLDER_CLASS        L"CabinetWClass"
+
+// The frame's own commands, in the browser's range (the view's is below 0x8000)
+#define IDC_REBAR           (FCIDM_BROWSERFIRST + 0x100)
+#define IDC_TOOLBAR         (FCIDM_BROWSERFIRST + 0x101)
+#define IDC_ADDRESS         (FCIDM_BROWSERFIRST + 0x102)
+#define IDC_STATUS          (FCIDM_BROWSERFIRST + 0x103)
+
+#define IDM_FW_CLOSE        (FCIDM_BROWSERFIRST + 0x110)
+#define IDM_FW_BACK         (FCIDM_BROWSERFIRST + 0x111)
+#define IDM_FW_FORWARD      (FCIDM_BROWSERFIRST + 0x112)
+#define IDM_FW_UP           (FCIDM_BROWSERFIRST + 0x113)
+#define IDM_FW_CUT          (FCIDM_BROWSERFIRST + 0x114)
+#define IDM_FW_COPY         (FCIDM_BROWSERFIRST + 0x115)
+#define IDM_FW_PASTE        (FCIDM_BROWSERFIRST + 0x116)
+#define IDM_FW_DELETE       (FCIDM_BROWSERFIRST + 0x117)
+#define IDM_FW_PROPERTIES   (FCIDM_BROWSERFIRST + 0x118)
+#define IDM_FW_TOOLBAR      (FCIDM_BROWSERFIRST + 0x119)
+#define IDM_FW_ADDRESSBAR   (FCIDM_BROWSERFIRST + 0x11A)
+#define IDM_FW_STATUSBAR    (FCIDM_BROWSERFIRST + 0x11B)
+#define IDM_FW_ABOUT        (FCIDM_BROWSERFIRST + 0x11C)
+
+#define BAND_TOOLBAR        0
+#define BAND_ADDRESS        1
+
+enum NAVIGATE { NAV_NEW, NAV_BACK, NAV_FORWARD };
+
+class CFolderWindow : public IShellBrowser, public IServiceProvider
+{
+public:
+    CFolderWindow();
+
+    BOOL Create(PCIDLIST_ABSOLUTE pidl, BOOL fExplore);
+    BOOL PreTranslate(MSG* pmsg);
+
+    // *** IUnknown ***
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv);
+    STDMETHODIMP_(ULONG) AddRef();
+    STDMETHODIMP_(ULONG) Release();
+
+    // *** IOleWindow ***
+    STDMETHODIMP GetWindow(HWND* phwnd);
+    STDMETHODIMP ContextSensitiveHelp(BOOL) { return E_NOTIMPL; }
+
+    // *** IShellBrowser ***
+    STDMETHODIMP InsertMenusSB(HMENU hmenuShared, LPOLEMENUGROUPWIDTHS lpMenuWidths);
+    STDMETHODIMP SetMenuSB(HMENU hmenuShared, HOLEMENU, HWND);
+    STDMETHODIMP RemoveMenusSB(HMENU hmenuShared);
+    STDMETHODIMP SetStatusTextSB(LPCWSTR pszText);
+    STDMETHODIMP EnableModelessSB(BOOL) { return S_OK; }
+    STDMETHODIMP TranslateAcceleratorSB(MSG*, WORD) { return S_FALSE; }
+    STDMETHODIMP BrowseObject(PCUIDLIST_RELATIVE pidl, UINT wFlags);
+    STDMETHODIMP GetViewStateStream(DWORD, IStream** ppstm) { *ppstm = NULL; return E_NOTIMPL; }
+    STDMETHODIMP GetControlWindow(UINT id, HWND* phwnd);
+    STDMETHODIMP SendControlMsg(UINT id, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT* pret);
+    STDMETHODIMP QueryActiveShellView(IShellView** ppshv);
+    STDMETHODIMP OnViewWindowActive(IShellView*) { return S_OK; }
+    STDMETHODIMP SetToolbarItems(LPTBBUTTONSB, UINT, UINT) { return S_OK; }
+
+    // *** IServiceProvider ***
+    STDMETHODIMP QueryService(REFGUID guidService, REFIID riid, void** ppv);
+
+private:
+    ~CFolderWindow();
+
+    static LRESULT CALLBACK s_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+    LRESULT _WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam);
+
+    void _CreateBars();
+    void _AddMenus(HMENU hmenu);
+    void _Layout();
+    RECT _ViewRect();
+    HRESULT _Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how);
+    void _GoBack(int delta);
+    void _GoUp();
+    void _GoToAddress(LPCWSTR pszTyped);
+    void _UpdateFrame();
+    void _InvokeOnView(LPCSTR pszVerb, BOOL fBackground);
+    void _ShowBand(UINT band, BOOL fShow);
+    BOOL _IsBandShown(UINT band);
+    void _OnCommand(UINT id, WPARAM wParam, LPARAM lParam);
+    void _OnInitMenuPopup(HMENU hmenu);
+    BOOL _FocusInAddress();
+
+    LONG _cRef;
+    HWND _hwnd;
+    HWND _hwndRebar;
+    HWND _hwndToolbar;
+    HWND _hwndAddress;
+    HWND _hwndStatus;
+    HWND _hwndView;
+    IShellView* _psv;
+    HMENU _hmenuFrame;          // the frame's own menu bar, while the view has none merged
+    HICON _hiconSmall;
+    HICON _hiconLarge;
+    PIDLIST_ABSOLUTE _pidl;     // the folder shown
+    std::vector<PIDLIST_ABSOLUTE> _history;
+    size_t _iHistory;
+    BOOL _fExplore;
+};
+
+CFolderWindow::CFolderWindow() :
+    _cRef(1), _hwnd(NULL), _hwndRebar(NULL), _hwndToolbar(NULL), _hwndAddress(NULL), _hwndStatus(NULL),
+    _hwndView(NULL), _psv(NULL), _hmenuFrame(NULL), _hiconSmall(NULL), _hiconLarge(NULL), _pidl(NULL),
+    _iHistory(0), _fExplore(FALSE)
+{
+}
+
+CFolderWindow::~CFolderWindow()
+{
+    for (PIDLIST_ABSOLUTE pidl : _history)
+        ILFree(pidl);
+    ILFree(_pidl);
+    if (_hiconSmall)
+        DestroyIcon(_hiconSmall);
+    if (_hiconLarge)
+        DestroyIcon(_hiconLarge);
+}
+
+BOOL CFolderWindow::Create(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
+{
+    _fExplore = fExplore;
+
+    WNDCLASSEXW wc = { sizeof(wc) };
+    if (!GetClassInfoExW(hinstCabinet, FOLDER_CLASS, &wc))
+    {
+        wc.cbSize = sizeof(wc);
+        wc.style = CS_DBLCLKS;
+        wc.lpfnWndProc = s_WndProc;
+        wc.hInstance = hinstCabinet;
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_3DFACE + 1);
+        wc.lpszClassName = FOLDER_CLASS;
+        if (!RegisterClassExW(&wc))
+            return FALSE;
+    }
+
+    _hmenuFrame = CreateMenu();
+    if (_hmenuFrame)
+        _AddMenus(_hmenuFrame);
+
+    if (!CreateWindowExW(WS_EX_WINDOWEDGE, FOLDER_CLASS, L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, NULL, _hmenuFrame, hinstCabinet, this))
+    {
+        if (_hmenuFrame)
+            DestroyMenu(_hmenuFrame);
+        _hmenuFrame = NULL;
+        return FALSE;
+    }
+
+    _CreateBars();
+    if (FAILED(_Navigate(pidl, NAV_NEW)))
+    {
+        DestroyWindow(_hwnd);
+        return FALSE;
+    }
+    ShowWindow(_hwnd, SW_SHOWNORMAL);
+    UpdateWindow(_hwnd);
+    return TRUE;
+}
+
+// *** the bars ***
+
+void CFolderWindow::_CreateBars()
+{
+    _hwndRebar = CreateWindowExW(WS_EX_TOOLWINDOW, REBARCLASSNAMEW, NULL,
+        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | RBS_VARHEIGHT | RBS_BANDBORDERS |
+        RBS_DBLCLKTOGGLE | CCS_NODIVIDER,
+        0, 0, 0, 0, _hwnd, (HMENU)(UINT_PTR)IDC_REBAR, hinstCabinet, NULL);
+
+    // Standard Buttons, with comctl32's own pictures
+    _hwndToolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
+        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS |
+        CCS_NODIVIDER | CCS_NORESIZE | CCS_NOPARENTALIGN,
+        0, 0, 0, 0, _hwndRebar, (HMENU)(UINT_PTR)IDC_TOOLBAR, hinstCabinet, NULL);
+    if (_hwndToolbar)
+    {
+        SendMessage(_hwndToolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+        TBADDBITMAP bitmaps = { HINST_COMMCTRL, IDB_HIST_SMALL_COLOR };
+        int iHist = (int)SendMessage(_hwndToolbar, TB_ADDBITMAP, 0, (LPARAM)&bitmaps);
+        bitmaps.nID = IDB_STD_SMALL_COLOR;
+        int iStd = (int)SendMessage(_hwndToolbar, TB_ADDBITMAP, 0, (LPARAM)&bitmaps);
+        bitmaps.nID = IDB_VIEW_SMALL_COLOR;
+        int iView = (int)SendMessage(_hwndToolbar, TB_ADDBITMAP, 0, (LPARAM)&bitmaps);
+
+        // the labels are the buttons' tooltips (no text rows)
+        const TBBUTTON buttons[] =
+        {
+            { iHist + HIST_BACK,         IDM_FW_BACK,       0,               BTNS_BUTTON, {0}, 0, (INT_PTR)L"Back" },
+            { iHist + HIST_FORWARD,      IDM_FW_FORWARD,    0,               BTNS_BUTTON, {0}, 0, (INT_PTR)L"Forward" },
+            { iView + VIEW_PARENTFOLDER, IDM_FW_UP,         0,               BTNS_BUTTON, {0}, 0, (INT_PTR)L"Up" },
+            { 0,                         0,                 TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
+            { iStd + STD_CUT,            IDM_FW_CUT,        TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Cut" },
+            { iStd + STD_COPY,           IDM_FW_COPY,       TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Copy" },
+            { iStd + STD_PASTE,          IDM_FW_PASTE,      TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Paste" },
+            { 0,                         0,                 TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
+            { iStd + STD_DELETE,         IDM_FW_DELETE,     TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Delete" },
+            { iStd + STD_PROPERTIES,     IDM_FW_PROPERTIES, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Properties" },
+        };
+        SendMessage(_hwndToolbar, TB_ADDBUTTONS, ARRAYSIZE(buttons), (LPARAM)buttons);
+        SendMessage(_hwndToolbar, TB_SETMAXTEXTROWS, 0, 0);
+        SendMessage(_hwndToolbar, TB_AUTOSIZE, 0, 0);
+
+        SIZE size = {};
+        SendMessage(_hwndToolbar, TB_GETMAXSIZE, 0, (LPARAM)&size);
+        REBARBANDINFOW band = { sizeof(band) };
+        band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_SIZE | RBBIM_ID;
+        band.fStyle = RBBS_CHILDEDGE | RBBS_GRIPPERALWAYS;
+        band.hwndChild = _hwndToolbar;
+        band.cxMinChild = 0;
+        band.cyMinChild = size.cy;
+        band.cx = size.cx;
+        band.wID = BAND_TOOLBAR;
+        SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
+    }
+
+    // Address bar, on a row of its own as in Windows 98
+    _hwndAddress = CreateWindowExW(0, WC_COMBOBOXEXW, NULL,
+        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+        0, 0, 200, 250, _hwndRebar, (HMENU)(UINT_PTR)IDC_ADDRESS, hinstCabinet, NULL);
+    if (_hwndAddress)
+    {
+        SHFILEINFOW sfi = {};
+        HIMAGELIST himl = (HIMAGELIST)SHGetFileInfoW(L"C:\\", 0, &sfi, sizeof(sfi),
+            SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
+        if (himl)
+            SendMessage(_hwndAddress, CBEM_SETIMAGELIST, 0, (LPARAM)himl);
+
+        // Windows' own completion of paths and folder names
+        HWND hwndEdit = (HWND)SendMessage(_hwndAddress, CBEM_GETEDITCONTROL, 0, 0);
+        IAutoComplete2* pac;
+        if (hwndEdit && SUCCEEDED(CoCreateInstance(CLSID_AutoComplete, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pac))))
+        {
+            IUnknown* punkList;
+            if (SUCCEEDED(CoCreateInstance(CLSID_ACListISF, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&punkList))))
+            {
+                if (SUCCEEDED(pac->Init(hwndEdit, punkList, NULL, NULL)))
+                    pac->SetOptions(ACO_AUTOSUGGEST);
+                punkList->Release();
+            }
+            pac->Release();
+        }
+
+        RECT rcCombo = {};
+        HWND hwndCombo = (HWND)SendMessage(_hwndAddress, CBEM_GETCOMBOCONTROL, 0, 0);
+        GetWindowRect(hwndCombo ? hwndCombo : _hwndAddress, &rcCombo);
+        REBARBANDINFOW band = { sizeof(band) };
+        band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_TEXT | RBBIM_ID;
+        band.fStyle = RBBS_BREAK | RBBS_CHILDEDGE | RBBS_GRIPPERALWAYS;
+        band.lpText = const_cast<LPWSTR>(L"Address");
+        band.hwndChild = _hwndAddress;
+        band.cxMinChild = 100;
+        band.cyMinChild = rcCombo.bottom - rcCombo.top;
+        band.wID = BAND_ADDRESS;
+        SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
+    }
+
+    _hwndStatus = CreateWindowExW(0, STATUSCLASSNAMEW, NULL,
+        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | SBARS_SIZEGRIP,
+        0, 0, 0, 0, _hwnd, (HMENU)(UINT_PTR)IDC_STATUS, hinstCabinet, NULL);
+}
+
+// File, Edit, View, Go and Help, with the frame's own commands; the view adds
+// its commands to them by their FCIDM_MENU_ IDs.
+void CFolderWindow::_AddMenus(HMENU hmenu)
+{
+    struct POPUP { UINT id; LPCWSTR name; };
+    static const POPUP popups[] =
+    {
+        { FCIDM_MENU_FILE,    L"&File" },
+        { FCIDM_MENU_EDIT,    L"&Edit" },
+        { FCIDM_MENU_VIEW,    L"&View" },
+        { FCIDM_MENU_EXPLORE, L"&Go" },
+        { FCIDM_MENU_HELP,    L"&Help" },
+    };
+    for (const POPUP& popup : popups)
+    {
+        HMENU hmenuPopup = CreatePopupMenu();
+        if (!hmenuPopup)
+            continue;
+        switch (popup.id)
+        {
+        case FCIDM_MENU_FILE:
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_CLOSE, L"&Close");
+            break;
+        case FCIDM_MENU_VIEW:
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_TOOLBAR, L"&Toolbar");
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_ADDRESSBAR, L"&Address Bar");
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_STATUSBAR, L"Status &Bar");
+            AppendMenuW(hmenuPopup, MF_SEPARATOR, FCIDM_MENU_VIEW_SEP_OPTIONS, NULL);
+            break;
+        case FCIDM_MENU_EXPLORE:
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_BACK, L"&Back\tAlt+Left Arrow");
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_FORWARD, L"&Forward\tAlt+Right Arrow");
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_UP, L"&Up One Level\tBackspace");
+            break;
+        case FCIDM_MENU_HELP:
+            AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_ABOUT, L"&About Windows");
+            break;
+        }
+        MENUITEMINFOW mii = { sizeof(mii) };
+        mii.fMask = MIIM_ID | MIIM_SUBMENU | MIIM_STRING;
+        mii.wID = popup.id;
+        mii.hSubMenu = hmenuPopup;
+        mii.dwTypeData = const_cast<LPWSTR>(popup.name);
+        InsertMenuItemW(hmenu, GetMenuItemCount(hmenu), TRUE, &mii);
+    }
+}
+
+void CFolderWindow::_Layout()
+{
+    if (!_hwnd)
+        return;
+    RECT rc = _ViewRect();
+    if (_hwndView)
+        SetWindowPos(_hwndView, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+RECT CFolderWindow::_ViewRect()
+{
+    RECT rc;
+    GetClientRect(_hwnd, &rc);
+    if (_hwndRebar && IsWindowVisible(_hwndRebar))
+    {
+        SendMessage(_hwndRebar, WM_SIZE, 0, 0);
+        RECT rcBar;
+        GetWindowRect(_hwndRebar, &rcBar);
+        rc.top += rcBar.bottom - rcBar.top;
+    }
+    if (_hwndStatus && IsWindowVisible(_hwndStatus))
+    {
+        SendMessage(_hwndStatus, WM_SIZE, 0, 0);
+        RECT rcBar;
+        GetWindowRect(_hwndStatus, &rcBar);
+        rc.bottom -= rcBar.bottom - rcBar.top;
+    }
+    if (rc.bottom < rc.top)
+        rc.bottom = rc.top;
+    return rc;
+}
+
+BOOL CFolderWindow::_IsBandShown(UINT band)
+{
+    REBARBANDINFOW rbbi = { sizeof(rbbi) };
+    rbbi.fMask = RBBIM_STYLE;
+    int index = (int)SendMessage(_hwndRebar, RB_IDTOINDEX, band, 0);
+    return index >= 0 && SendMessage(_hwndRebar, RB_GETBANDINFOW, index, (LPARAM)&rbbi) &&
+        !(rbbi.fStyle & RBBS_HIDDEN);
+}
+
+void CFolderWindow::_ShowBand(UINT band, BOOL fShow)
+{
+    int index = (int)SendMessage(_hwndRebar, RB_IDTOINDEX, band, 0);
+    if (index >= 0)
+        SendMessage(_hwndRebar, RB_SHOWBAND, index, fShow);
+    ShowWindow(_hwndRebar, (_IsBandShown(BAND_TOOLBAR) || _IsBandShown(BAND_ADDRESS)) ? SW_SHOW : SW_HIDE);
+    _Layout();
+}
+
+// *** going places ***
+
+HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
+{
+    IShellFolder* psfDesktop;
+    HRESULT hr = SHGetDesktopFolder(&psfDesktop);
+    if (FAILED(hr))
+        return hr;
+    IShellFolder* psf = NULL;
+    if (ILIsEmpty(pidl))
+    {
+        psf = psfDesktop;
+        psf->AddRef();
+    }
+    else
+    {
+        hr = psfDesktop->BindToObject(pidl, NULL, IID_PPV_ARGS(&psf));
+    }
+    psfDesktop->Release();
+    if (FAILED(hr))
+        return hr;
+
+    IShellView* psv;
+    hr = psf->CreateViewObject(_hwnd, IID_PPV_ARGS(&psv));
+    psf->Release();
+    if (FAILED(hr))
+        return hr;
+
+    // the new folder keeps the view the last one had
+    FOLDERSETTINGS fs = { FVM_ICON, 0 };
+    if (_psv)
+    {
+        IFolderView* pfv;
+        if (SUCCEEDED(_psv->QueryInterface(IID_PPV_ARGS(&pfv))))
+        {
+            UINT mode;
+            if (SUCCEEDED(pfv->GetCurrentViewMode(&mode)))
+                fs.ViewMode = mode;
+            pfv->Release();
+        }
+    }
+
+    RECT rc = _ViewRect();
+    HWND hwndView = NULL;
+    hr = psv->CreateViewWindow(_psv, &fs, this, &rc, &hwndView);
+    if (FAILED(hr))
+    {
+        psv->Release();
+        return hr;
+    }
+
+    IShellView* psvOld = _psv;
+    _psv = psv;
+    _hwndView = hwndView;
+    if (psvOld)
+    {
+        psvOld->UIActivate(SVUIA_DEACTIVATE);
+        psvOld->DestroyViewWindow();
+        psvOld->Release();
+    }
+    _psv->UIActivate(SVUIA_ACTIVATE_FOCUS);
+
+    PIDLIST_ABSOLUTE pidlNew = ILCloneFull(pidl);
+    ILFree(_pidl);
+    _pidl = pidlNew;
+
+    switch (how)
+    {
+    case NAV_NEW:
+        while (_history.size() > (_history.empty() ? 0 : _iHistory + 1))
+        {
+            ILFree(_history.back());
+            _history.pop_back();
+        }
+        if (PIDLIST_ABSOLUTE pidlKept = ILCloneFull(pidl))
+        {
+            _history.push_back(pidlKept);
+            _iHistory = _history.size() - 1;
+        }
+        break;
+    case NAV_BACK:
+        _iHistory--;
+        break;
+    case NAV_FORWARD:
+        _iHistory++;
+        break;
+    }
+
+    _UpdateFrame();
+    return S_OK;
+}
+
+void CFolderWindow::_GoBack(int delta)
+{
+    if (delta < 0 && _iHistory > 0 && _iHistory < _history.size())
+        _Navigate(_history[_iHistory - 1], NAV_BACK);
+    else if (delta > 0 && _iHistory + 1 < _history.size())
+        _Navigate(_history[_iHistory + 1], NAV_FORWARD);
+}
+
+void CFolderWindow::_GoUp()
+{
+    if (!_pidl || ILIsEmpty(_pidl))
+        return;
+    PIDLIST_ABSOLUTE pidlParent = ILCloneFull(_pidl);
+    if (pidlParent && ILRemoveLastID(pidlParent))
+        _Navigate(pidlParent, NAV_NEW);
+    ILFree(pidlParent);
+}
+
+// What was typed in the address bar: a folder opens here, anything else is
+// run as from Start's Run.
+void CFolderWindow::_GoToAddress(LPCWSTR pszTyped)
+{
+    WCHAR szPath[MAX_PATH * 2];
+    if (!ExpandEnvironmentStringsW(pszTyped, szPath, ARRAYSIZE(szPath)))
+        StringCchCopyW(szPath, ARRAYSIZE(szPath), pszTyped);
+    StrTrimW(szPath, L" \t");
+    if (!szPath[0])
+        return;
+
+    PIDLIST_ABSOLUTE pidl = NULL;
+    SFGAOF attributes = 0;
+    if (SUCCEEDED(SHParseDisplayName(szPath, NULL, &pidl, SFGAO_FOLDER, &attributes)) && pidl)
+    {
+        if (attributes & SFGAO_FOLDER)
+        {
+            _Navigate(pidl, NAV_NEW);
+        }
+        else
+        {
+            SHELLEXECUTEINFOW sei = { sizeof(sei) };
+            sei.fMask = SEE_MASK_IDLIST;
+            sei.hwnd = _hwnd;
+            sei.lpIDList = pidl;
+            sei.nShow = SW_SHOWNORMAL;
+            ShellExecuteExW(&sei);
+            _UpdateFrame();
+        }
+        ILFree(pidl);
+        return;
+    }
+
+    SHELLEXECUTEINFOW sei = { sizeof(sei) };
+    sei.hwnd = _hwnd;
+    sei.lpFile = szPath;
+    sei.nShow = SW_SHOWNORMAL;
+    ShellExecuteExW(&sei);   // says itself what went wrong
+    _UpdateFrame();
+}
+
+// Title, icons, address and the Back/Forward/Up buttons, for the folder shown.
+void CFolderWindow::_UpdateFrame()
+{
+    if (!_pidl)
+        return;
+
+    PWSTR pszName = NULL;
+    if (SUCCEEDED(SHGetNameFromIDList(_pidl, SIGDN_NORMALDISPLAY, &pszName)))
+    {
+        SetWindowTextW(_hwnd, pszName);
+        CoTaskMemFree(pszName);
+    }
+
+    SHFILEINFOW sfi = {};
+    if (SHGetFileInfoW(reinterpret_cast<LPCWSTR>(_pidl), 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_ICON | SHGFI_SMALLICON))
+    {
+        SendMessage(_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)sfi.hIcon);
+        if (_hiconSmall)
+            DestroyIcon(_hiconSmall);
+        _hiconSmall = sfi.hIcon;
+    }
+    if (SHGetFileInfoW(reinterpret_cast<LPCWSTR>(_pidl), 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON))
+    {
+        SendMessage(_hwnd, WM_SETICON, ICON_BIG, (LPARAM)sfi.hIcon);
+        if (_hiconLarge)
+            DestroyIcon(_hiconLarge);
+        _hiconLarge = sfi.hIcon;
+    }
+
+    if (_hwndAddress)
+    {
+        PWSTR pszAddress = NULL;
+        if (FAILED(SHGetNameFromIDList(_pidl, SIGDN_DESKTOPABSOLUTEEDITING, &pszAddress)))
+            SHGetNameFromIDList(_pidl, SIGDN_NORMALDISPLAY, &pszAddress);
+        int iImage = 0;
+        if (SHGetFileInfoW(reinterpret_cast<LPCWSTR>(_pidl), 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_SMALLICON))
+            iImage = sfi.iIcon;
+        COMBOBOXEXITEMW item = {};
+        item.mask = CBEIF_TEXT | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE;
+        item.iItem = -1;
+        item.pszText = pszAddress ? pszAddress : const_cast<LPWSTR>(L"");
+        item.iImage = item.iSelectedImage = iImage;
+        SendMessage(_hwndAddress, CBEM_SETITEMW, 0, (LPARAM)&item);
+        CoTaskMemFree(pszAddress);
+    }
+
+    if (_hwndToolbar)
+    {
+        SendMessage(_hwndToolbar, TB_ENABLEBUTTON, IDM_FW_BACK, MAKELONG(_iHistory > 0, 0));
+        SendMessage(_hwndToolbar, TB_ENABLEBUTTON, IDM_FW_FORWARD, MAKELONG(_iHistory + 1 < _history.size(), 0));
+        SendMessage(_hwndToolbar, TB_ENABLEBUTTON, IDM_FW_UP, MAKELONG(!ILIsEmpty(_pidl), 0));
+    }
+}
+
+// Cut, Copy, Delete and Properties act on the selection; Paste on the folder.
+void CFolderWindow::_InvokeOnView(LPCSTR pszVerb, BOOL fBackground)
+{
+    if (!_psv)
+        return;
+    IContextMenu* pcm;
+    if (FAILED(_psv->GetItemObject(fBackground ? SVGIO_BACKGROUND : SVGIO_SELECTION, IID_PPV_ARGS(&pcm))))
+        return;
+    HMENU hmenu = CreatePopupMenu();
+    if (hmenu && SUCCEEDED(pcm->QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL)))
+    {
+        CMINVOKECOMMANDINFO ici = { sizeof(ici) };
+        ici.hwnd = _hwnd;
+        ici.lpVerb = pszVerb;
+        ici.nShow = SW_SHOWNORMAL;
+        pcm->InvokeCommand(&ici);
+    }
+    if (hmenu)
+        DestroyMenu(hmenu);
+    pcm->Release();
+}
+
+BOOL CFolderWindow::_FocusInAddress()
+{
+    HWND hwndFocus = GetFocus();
+    return _hwndAddress && hwndFocus && (hwndFocus == _hwndAddress || IsChild(_hwndAddress, hwndFocus));
+}
+
+// Keys the frame takes before the view: Alt+Left/Right and Backspace, as in
+// Windows 98; then the view's own keys, unless typing in the address bar.
+BOOL CFolderWindow::PreTranslate(MSG* pmsg)
+{
+    if (pmsg->message == WM_SYSKEYDOWN && (pmsg->wParam == VK_LEFT || pmsg->wParam == VK_RIGHT))
+    {
+        _GoBack(pmsg->wParam == VK_LEFT ? -1 : 1);
+        return TRUE;
+    }
+    if (_FocusInAddress())
+        return FALSE;
+    if (pmsg->message == WM_KEYDOWN && pmsg->wParam == VK_BACK)
+    {
+        WCHAR szClass[32] = L"";
+        GetClassNameW(GetFocus(), szClass, ARRAYSIZE(szClass));
+        if (lstrcmpiW(szClass, L"Edit") != 0)   // not while renaming
+        {
+            _GoUp();
+            return TRUE;
+        }
+    }
+    return _psv && _psv->TranslateAccelerator(pmsg) == S_OK;
+}
+
+// *** the window ***
+
+LRESULT CALLBACK CFolderWindow::s_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    CFolderWindow* pfw;
+    if (uMsg == WM_NCCREATE)
+    {
+        pfw = static_cast<CFolderWindow*>(reinterpret_cast<CREATESTRUCT*>(lParam)->lpCreateParams);
+        pfw->_hwnd = hwnd;
+        SetWindowLongPtr(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pfw));
+    }
+    else
+    {
+        pfw = reinterpret_cast<CFolderWindow*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+    }
+    return pfw ? pfw->_WndProc(uMsg, wParam, lParam) : DefWindowProc(hwnd, uMsg, wParam, lParam);
+}
+
+void CFolderWindow::_OnCommand(UINT id, WPARAM wParam, LPARAM lParam)
+{
+    switch (id)
+    {
+    case IDM_FW_CLOSE:      PostMessage(_hwnd, WM_CLOSE, 0, 0); return;
+    case IDM_FW_BACK:       _GoBack(-1); return;
+    case IDM_FW_FORWARD:    _GoBack(1); return;
+    case IDM_FW_UP:         _GoUp(); return;
+    case IDM_FW_CUT:        _InvokeOnView("cut", FALSE); return;
+    case IDM_FW_COPY:       _InvokeOnView("copy", FALSE); return;
+    case IDM_FW_PASTE:      _InvokeOnView("paste", TRUE); return;
+    case IDM_FW_DELETE:     _InvokeOnView("delete", FALSE); return;
+    case IDM_FW_PROPERTIES: _InvokeOnView("properties", FALSE); return;
+    case IDM_FW_TOOLBAR:    _ShowBand(BAND_TOOLBAR, !_IsBandShown(BAND_TOOLBAR)); return;
+    case IDM_FW_ADDRESSBAR: _ShowBand(BAND_ADDRESS, !_IsBandShown(BAND_ADDRESS)); return;
+    case IDM_FW_STATUSBAR:
+        ShowWindow(_hwndStatus, IsWindowVisible(_hwndStatus) ? SW_HIDE : SW_SHOW);
+        _Layout();
+        return;
+    case IDM_FW_ABOUT:      ShellAboutW(_hwnd, L"Windows", NULL, NULL); return;
+    }
+
+    // the view's own commands, from its merged menus
+    if (id <= FCIDM_SHVIEWLAST && _hwndView)
+        SendMessage(_hwndView, WM_COMMAND, wParam, lParam);
+}
+
+void CFolderWindow::_OnInitMenuPopup(HMENU hmenu)
+{
+    EnableMenuItem(hmenu, IDM_FW_BACK, MF_BYCOMMAND | (_iHistory > 0 ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(hmenu, IDM_FW_FORWARD, MF_BYCOMMAND | (_iHistory + 1 < _history.size() ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(hmenu, IDM_FW_UP, MF_BYCOMMAND | (_pidl && !ILIsEmpty(_pidl) ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(hmenu, IDM_FW_TOOLBAR, MF_BYCOMMAND | (_IsBandShown(BAND_TOOLBAR) ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenu, IDM_FW_ADDRESSBAR, MF_BYCOMMAND | (_IsBandShown(BAND_ADDRESS) ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenu, IDM_FW_STATUSBAR, MF_BYCOMMAND | (IsWindowVisible(_hwndStatus) ? MF_CHECKED : MF_UNCHECKED));
+}
+
+LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    switch (uMsg)
+    {
+    case WM_SIZE:
+        _Layout();
+        return 0;
+
+    case WM_SETFOCUS:
+        if (_hwndView)
+            SetFocus(_hwndView);
+        return 0;
+
+    case WM_COMMAND:
+        if (lParam && (HWND)lParam == _hwndAddress)
+            return 0;   // the address bar's own notices
+        _OnCommand(LOWORD(wParam), wParam, lParam);
+        return 0;
+
+    case WM_NOTIFY:
+    {
+        NMHDR* pnm = reinterpret_cast<NMHDR*>(lParam);
+        if (pnm->hwndFrom == _hwndAddress && pnm->code == CBEN_ENDEDITW)
+        {
+            NMCBEENDEDITW* pend = reinterpret_cast<NMCBEENDEDITW*>(lParam);
+            if (pend->iWhy == CBENF_RETURN)
+                _GoToAddress(pend->szText);
+            return FALSE;
+        }
+        if (pnm->hwndFrom == _hwndRebar && pnm->code == RBN_HEIGHTCHANGE)
+        {
+            _Layout();
+            return 0;
+        }
+        break;
+    }
+
+    case WM_INITMENUPOPUP:
+        _OnInitMenuPopup(reinterpret_cast<HMENU>(wParam));
+        // and the view's items in it
+    case WM_MENUSELECT:
+    case WM_DRAWITEM:
+    case WM_MEASUREITEM:
+        if (_hwndView)
+            return SendMessage(_hwndView, uMsg, wParam, lParam);
+        break;
+
+    case WM_SETTINGCHANGE:
+    case WM_SYSCOLORCHANGE:
+        if (_hwndView)
+            SendMessage(_hwndView, uMsg, wParam, lParam);
+        if (_hwndRebar)
+            SendMessage(_hwndRebar, uMsg, wParam, lParam);
+        if (_hwndToolbar)
+            SendMessage(_hwndToolbar, uMsg, wParam, lParam);
+        _Layout();
+        break;
+
+    case WM_DESTROY:
+        if (_psv)
+        {
+            _psv->UIActivate(SVUIA_DEACTIVATE);
+            _psv->DestroyViewWindow();
+            _psv->Release();
+            _psv = NULL;
+        }
+        _hwndView = NULL;
+        // the frame's menu bar goes with the window, never one the view owns
+        if (GetMenu(_hwnd) != _hmenuFrame)
+            SetMenu(_hwnd, _hmenuFrame);
+        _hmenuFrame = NULL;
+        PostQuitMessage(0);
+        break;
+
+    case WM_NCDESTROY:
+        SetWindowLongPtr(_hwnd, GWLP_USERDATA, 0);
+        _hwnd = NULL;
+        break;
+    }
+    return DefWindowProc(_hwnd, uMsg, wParam, lParam);
+}
+
+// *** IUnknown ***
+
+HRESULT CFolderWindow::QueryInterface(REFIID riid, void** ppv)
+{
+    static const QITAB qit[] =
+    {
+        QITABENT(CFolderWindow, IShellBrowser),
+        QITABENTMULTI(CFolderWindow, IOleWindow, IShellBrowser),
+        QITABENT(CFolderWindow, IServiceProvider),
+        { 0 },
+    };
+    return QISearch(this, qit, riid, ppv);
+}
+
+ULONG CFolderWindow::AddRef()
+{
+    return InterlockedIncrement(&_cRef);
+}
+
+ULONG CFolderWindow::Release()
+{
+    ULONG cRef = InterlockedDecrement(&_cRef);
+    if (!cRef)
+        delete this;
+    return cRef;
+}
+
+// *** IOleWindow / IShellBrowser ***
+
+HRESULT CFolderWindow::GetWindow(HWND* phwnd)
+{
+    *phwnd = _hwnd;
+    return _hwnd ? S_OK : E_FAIL;
+}
+
+HRESULT CFolderWindow::InsertMenusSB(HMENU hmenuShared, LPOLEMENUGROUPWIDTHS lpMenuWidths)
+{
+    _AddMenus(hmenuShared);
+    if (lpMenuWidths)
+    {
+        lpMenuWidths->width[0] = 2;     // File, Edit
+        lpMenuWidths->width[2] = 2;     // View, Go
+        lpMenuWidths->width[4] = 1;     // Help
+    }
+    return S_OK;
+}
+
+HRESULT CFolderWindow::SetMenuSB(HMENU hmenuShared, HOLEMENU, HWND)
+{
+    SetMenu(_hwnd, hmenuShared ? hmenuShared : _hmenuFrame);
+    return S_OK;
+}
+
+HRESULT CFolderWindow::RemoveMenusSB(HMENU hmenuShared)
+{
+    static const UINT ids[] = { FCIDM_MENU_FILE, FCIDM_MENU_EDIT, FCIDM_MENU_VIEW, FCIDM_MENU_EXPLORE, FCIDM_MENU_HELP };
+    for (UINT id : ids)
+        DeleteMenu(hmenuShared, id, MF_BYCOMMAND);
+    return S_OK;
+}
+
+HRESULT CFolderWindow::SetStatusTextSB(LPCWSTR pszText)
+{
+    if (_hwndStatus)
+        SendMessage(_hwndStatus, SB_SETTEXTW, 0, (LPARAM)(pszText ? pszText : L""));
+    return S_OK;
+}
+
+// Folders opened from the view: here, or in a window of their own when the
+// user chose that in Folder Options (or the view asks for one).
+HRESULT CFolderWindow::BrowseObject(PCUIDLIST_RELATIVE pidl, UINT wFlags)
+{
+    if (wFlags & SBSP_NAVIGATEBACK)
+    {
+        _GoBack(-1);
+        return S_OK;
+    }
+    if (wFlags & SBSP_NAVIGATEFORWARD)
+    {
+        _GoBack(1);
+        return S_OK;
+    }
+
+    PIDLIST_ABSOLUTE pidlTarget = NULL;
+    if (wFlags & SBSP_PARENT)
+    {
+        if (!_pidl || ILIsEmpty(_pidl))
+            return E_FAIL;
+        pidlTarget = ILCloneFull(_pidl);
+        if (pidlTarget)
+            ILRemoveLastID(pidlTarget);
+    }
+    else if (!pidl)
+    {
+        return E_INVALIDARG;
+    }
+    else if ((wFlags & SBSP_RELATIVE) && _pidl)
+    {
+        pidlTarget = ILCombine(_pidl, pidl);
+    }
+    else
+    {
+        pidlTarget = ILCloneFull(reinterpret_cast<PCIDLIST_ABSOLUTE>(pidl));
+    }
+    if (!pidlTarget)
+        return E_OUTOFMEMORY;
+
+    BOOL fNewWindow = (wFlags & SBSP_NEWBROWSER) != 0;
+    if (!(wFlags & (SBSP_NEWBROWSER | SBSP_SAMEBROWSER)))
+    {
+        CABINETSTATE cs = { sizeof(cs) };
+        ReadCabinetState(&cs, sizeof(cs));
+        fNewWindow = cs.fNewWindowMode;
+    }
+
+    HRESULT hr = fNewWindow ? ExplorerExOpenFolder(pidlTarget, (wFlags & SBSP_EXPLOREMODE) != 0)
+                            : _Navigate(pidlTarget, NAV_NEW);
+    ILFree(pidlTarget);
+    return hr;
+}
+
+HRESULT CFolderWindow::GetControlWindow(UINT id, HWND* phwnd)
+{
+    switch (id)
+    {
+    case FCW_STATUS:  *phwnd = _hwndStatus; break;
+    case FCW_TOOLBAR: *phwnd = _hwndToolbar; break;
+    default:          *phwnd = NULL; break;
+    }
+    return *phwnd ? S_OK : E_NOTIMPL;
+}
+
+HRESULT CFolderWindow::SendControlMsg(UINT id, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT* pret)
+{
+    HWND hwnd = NULL;
+    GetControlWindow(id, &hwnd);
+    LRESULT lres = hwnd ? SendMessage(hwnd, uMsg, wParam, lParam) : 0;
+    if (pret)
+        *pret = lres;
+    return hwnd ? S_OK : E_NOTIMPL;
+}
+
+HRESULT CFolderWindow::QueryActiveShellView(IShellView** ppshv)
+{
+    *ppshv = _psv;
+    if (!_psv)
+        return E_FAIL;
+    _psv->AddRef();
+    return S_OK;
+}
+
+// *** IServiceProvider ***
+
+HRESULT CFolderWindow::QueryService(REFGUID guidService, REFIID riid, void** ppv)
+{
+    if (IsEqualGUID(guidService, SID_SShellBrowser) || IsEqualGUID(guidService, SID_STopLevelBrowser))
+        return QueryInterface(riid, ppv);
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+// *** opening one ***
+
+struct FOLDERTHREADDATA
+{
+    PIDLIST_ABSOLUTE pidl;
+    BOOL fExplore;
+};
+
+static DWORD CALLBACK FolderWindowThread(void* pv)
+{
+    FOLDERTHREADDATA* pdata = static_cast<FOLDERTHREADDATA*>(pv);
+    // OLE, not only COM: the view registers for drag and drop
+    HRESULT hrOle = OleInitialize(NULL);
+
+    CFolderWindow* pfw = new (std::nothrow) CFolderWindow();
+    if (pfw)
+    {
+        if (pfw->Create(pdata->pidl, pdata->fExplore))
+        {
+            MSG msg;
+            while (GetMessage(&msg, NULL, 0, 0) > 0)
+            {
+                if (pfw->PreTranslate(&msg))
+                    continue;
+                TranslateMessage(&msg);
+                DispatchMessage(&msg);
+            }
+        }
+        pfw->Release();
+    }
+
+    ILFree(pdata->pidl);
+    delete pdata;
+    if (SUCCEEDED(hrOle))
+        OleUninitialize();
+    return 0;
+}
+
+HRESULT ExplorerExOpenFolder(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
+{
+    if (!pidl)
+        return E_INVALIDARG;
+    FOLDERTHREADDATA* pdata = new (std::nothrow) FOLDERTHREADDATA;
+    if (!pdata)
+        return E_OUTOFMEMORY;
+    pdata->pidl = ILCloneFull(pidl);
+    pdata->fExplore = fExplore;
+    if (!pdata->pidl)
+    {
+        delete pdata;
+        return E_OUTOFMEMORY;
+    }
+    // CTF_PROCESS_REF: the shell process stays while the window is open
+    if (!SHCreateThread(FolderWindowThread, pdata, CTF_PROCESS_REF, NULL))
+    {
+        ILFree(pdata->pidl);
+        delete pdata;
+        return E_FAIL;
+    }
+    return S_OK;
+}

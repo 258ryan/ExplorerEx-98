@@ -3,6 +3,7 @@
 #include "DesktopP.h"
 #include "startids.h"
 #include "Desktop.h"
+#include "FolderWindow.h"
 
 // ExplorerEx's desktop. The window is "Progman" / "Program Manager", as
 // Windows' has always been, so programs looking for the desktop find it. The
@@ -12,12 +13,6 @@
 #define DESKTOP_CLASS   L"Progman"
 #define DESKTOP_TITLE   L"Program Manager"
 #define VIEWSTATE_KEY   L"Software\\ExplorerEx\\Desktop"
-
-#ifdef EXEX_DLL
-#define DESKTOP_EXPORT __declspec(dllexport)
-#else
-#define DESKTOP_EXPORT
-#endif
 
 class CDesktop : public IShellBrowser, public IServiceProvider
 {
@@ -322,11 +317,14 @@ HRESULT CDesktop::BrowseObject(PCUIDLIST_RELATIVE pidl, UINT wFlags)
     if (!pidl || (wFlags & (SBSP_PARENT | SBSP_NAVIGATEBACK | SBSP_NAVIGATEFORWARD)))
         return E_FAIL;
 
+    // the desktop is the root: its relative and absolute IDs are the same
+    if (SUCCEEDED(ExplorerExOpenFolder(reinterpret_cast<PCIDLIST_ABSOLUTE>(pidl), (wFlags & SBSP_EXPLOREMODE) != 0)))
+        return S_OK;
+
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
     sei.fMask = SEE_MASK_IDLIST;
     sei.hwnd = _hwnd;
     sei.lpVerb = (wFlags & SBSP_EXPLOREMODE) ? L"explore" : NULL;
-    // the desktop is the root: its relative and absolute IDs are the same
     sei.lpIDList = const_cast<void*>(static_cast<const void*>(pidl));
     sei.nShow = SW_SHOWNORMAL;
     return ShellExecuteExW(&sei) ? S_OK : HRESULT_FROM_WIN32(GetLastError());

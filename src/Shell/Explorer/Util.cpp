@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "cocreateinstancehook.h"
 #include "util.h"
+#include "FolderWindow.h"
 
 #define DECL_CRTFREE
 //#include <crtfree.h>
@@ -372,7 +373,9 @@ void _ShowFolder(HWND hwnd, UINT csidl, UINT uFlags)
     shei.lpIDList = SHCloneSpecialIDList(NULL, csidl, FALSE);
     if (shei.lpIDList)
     {
-        ShellExecuteEx(&shei);
+        // ExplorerEx's own folder window; Windows' if it cannot open
+        if (FAILED(ExplorerExOpenFolder((PCIDLIST_ABSOLUTE)shei.lpIDList, (uFlags & COF_EXPLORE) != 0)))
+            ShellExecuteEx(&shei);
         ILFree((LPITEMIDLIST)shei.lpIDList);
     }
 }

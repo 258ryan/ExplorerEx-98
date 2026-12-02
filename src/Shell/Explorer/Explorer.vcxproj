@@ -729,6 +729,7 @@ del "$(IntermediateOutputPath)temp.res"
     <ClInclude Include="TaskBand.h" />
     <ClInclude Include="TaskBar.h" />
     <ClInclude Include="Desktop.h" />
+    <ClInclude Include="FolderWindow.h" />
     <ClInclude Include="Tray.h" />
     <ClInclude Include="TrayClok.h" />
     <ClInclude Include="TrayCmn.h" />
@@ -800,6 +801,7 @@ del "$(IntermediateOutputPath)temp.res"
     <ClCompile Include="BandSite.cpp" />
     <ClCompile Include="ClassFac.cpp" />
     <ClCompile Include="Desktop.cpp" />
+    <ClCompile Include="FolderWindow.cpp" />
     <ClCompile Include="CfgStart.cpp" />
     <ClCompile Include="..\Inc\CoCreateInstanceHook.cpp" />
     <ClCompile Include="..\Inc\COWSite.cpp" />
