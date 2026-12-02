@@ -38,6 +38,26 @@ static HRESULT GetLocalShellClassObject(REFCLSID rclsid, REFIID riid, void** ppv
 }
 
 
+// Windows' own ExplorerFrame.dll. The installer puts the Windows 98 folder
+// windows' library in its place and keeps Windows' copy beside it as
+// ExplorerFrame_orig.dll; the taskbar's band site must come from Windows' copy,
+// never from the replacement. Not there (no replacement installed): FAILED, and
+// the class comes from wherever COM finds it.
+// CLSID_RebarBandSite, here so that each project using this file has it
+static const CLSID c_clsidRebarBandSite =
+    { 0xECD4FC4D, 0x521C, 0x11D0, { 0xB7, 0x92, 0x00, 0xA0, 0xC9, 0x03, 0x12, 0xE1 } };
+
+static HRESULT GetWindowsFrameClassObject(REFCLSID rclsid, REFIID riid, void** ppv)
+{
+    static const HMODULE module = LoadLibraryExW(L"ExplorerFrame_orig.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module)
+        return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+    static const PFNGETCLASSOBJECT getClassObject =
+        reinterpret_cast<PFNGETCLASSOBJECT>(GetProcAddress(module, "DllGetClassObject"));
+    return getClassObject ? getClassObject(rclsid, riid, ppv) :
+        HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+
 HRESULT CoCreateInstanceHook(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, REFIID riid, LPVOID* ppv)
 {
     if (!ppv)
@@ -59,7 +79,18 @@ HRESULT CoCreateInstanceHook(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsCo
     }
     else
     {
-        hr = CoCreateInstance(rclsid, pUnkOuter, dwClsContext, riid, ppv);
+        hr = REGDB_E_CLASSNOTREG;
+        if (rclsid == c_clsidRebarBandSite && (dwClsContext & CLSCTX_INPROC_SERVER))
+        {
+            IClassFactory* factory = NULL;
+            if (SUCCEEDED(GetWindowsFrameClassObject(rclsid, IID_PPV_ARGS(&factory))))
+            {
+                hr = factory->CreateInstance(pUnkOuter, riid, ppv);
+                factory->Release();
+            }
+        }
+        if (FAILED(hr))
+            hr = CoCreateInstance(rclsid, pUnkOuter, dwClsContext, riid, ppv);
     }
 #ifndef RELEASE
 	if (FAILED(hr))
