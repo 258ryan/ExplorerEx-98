@@ -306,6 +306,26 @@ Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier
 $begin = Get-Date
 State 'before'
 
+# Where Windows' own shell keeps desktop and folder window state, so ExplorerEx
+# writes the same places: a folder opened, moved and closed in Windows' window.
+$probe = Start-Process explorer.exe -ArgumentList 'C:\Windows' -PassThru
+Start-Sleep 6
+Add-Type -Namespace Probe -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h, int x, int y, int w, int ht, bool r); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
+$cab = [Probe.Win]::FindWindow('CabinetWClass', $null)
+if ($cab -ne [IntPtr]::Zero) {
+    [Probe.Win]::MoveWindow($cab, 40, 30, 700, 500, $true) | Out-Null
+    Start-Sleep 2
+    [Probe.Win]::PostMessage($cab, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # WM_CLOSE
+    Start-Sleep 3
+}
+foreach ($key in 'HKCU\Software\Microsoft\Windows\Shell\Bags', 'HKCU\Software\Microsoft\Windows\Shell\BagMRU',
+                 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Streams',
+                 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\CabinetState',
+                 'HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags') {
+    $name = ($key -replace '[\\ ]', '_')
+    reg export $key "$log\registry-$name.reg" /y 2>&1 | Out-Null
+}
+
 $dumps = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\explorer.exe'
 New-Item -Path $dumps -Force | Out-Null
 New-Item -ItemType Directory -Force "$log\dumps" | Out-Null

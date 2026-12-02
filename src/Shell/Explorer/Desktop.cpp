@@ -12,9 +12,7 @@
 
 #define DESKTOP_CLASS   L"Progman"
 #define DESKTOP_TITLE   L"Program Manager"
-#define VIEWSTATE_KEY   L"Software\\ExplorerEx\\Desktop"
 #define WMP_HOOKICONS   (WM_APP + 1)
-#define WMP_ENDARRANGE  (WM_APP + 2)
 
 // The view and its icon list draw transparently, over whatever is behind them.
 // Nothing behind them repaints when an icon moves, so each paints the wallpaper
@@ -85,7 +83,6 @@ private:
     void _PlaceWindow();
     void _Raise(HWND hwndTray, LPARAM lParam);
     void _HookIcons();
-    void _ArrangeIfNew();
 
     LONG _cRef;
     HWND _hwnd;
@@ -154,7 +151,7 @@ HRESULT CDesktop::_CreateView()
     if (SUCCEEDED(hr))
     {
         FOLDERSETTINGS fs = { FVM_ICON,
-            FWF_DESKTOP | FWF_TRANSPARENT | FWF_NOCLIENTEDGE | FWF_NOSCROLL | FWF_ALIGNLEFT | FWF_SNAPTOGRID };
+            FWF_DESKTOP | FWF_TRANSPARENT | FWF_NOCLIENTEDGE | FWF_NOSCROLL | FWF_ALIGNLEFT };
         RECT rc;
         GetClientRect(_hwnd, &rc);
         hr = _psv->CreateViewWindow(NULL, &fs, this, &rc, &_hwndView);
@@ -162,29 +159,10 @@ HRESULT CDesktop::_CreateView()
     if (SUCCEEDED(hr))
     {
         _psv->UIActivate(SVUIA_ACTIVATE_NOFOCUS);
-        _ArrangeIfNew();
         _HookIcons();
         PostMessage(_hwnd, WMP_HOOKICONS, 0, 0);    // and again once the view has settled
     }
     return hr;
-}
-
-// With no positions of ExplorerEx's own saved yet, the view places icons from
-// whatever it finds, and they land on top of one another. The first time, it
-// lays them out in a grid (auto arrange, briefly); after that the user's
-// positions are kept.
-void CDesktop::_ArrangeIfNew()
-{
-    DWORD cb = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, VIEWSTATE_KEY, L"ViewState", RRF_RT_REG_BINARY, NULL, NULL, &cb) == ERROR_SUCCESS && cb)
-        return;
-    IFolderView2* pfv;
-    if (SUCCEEDED(_psv->QueryInterface(IID_PPV_ARGS(&pfv))))
-    {
-        pfv->SetCurrentFolderFlags(FWF_AUTOARRANGE, FWF_AUTOARRANGE);
-        pfv->Release();
-        SetTimer(_hwnd, WMP_ENDARRANGE, 3000, NULL);    // once the items are in
-    }
 }
 
 void CDesktop::_HookIcons()
@@ -313,21 +291,6 @@ LRESULT CDesktop::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         _HookIcons();
         return 0;
 
-    case WM_TIMER:
-        if (wParam == WMP_ENDARRANGE)
-        {
-            KillTimer(_hwnd, WMP_ENDARRANGE);
-            IFolderView2* pfv;
-            if (_psv && SUCCEEDED(_psv->QueryInterface(IID_PPV_ARGS(&pfv))))
-            {
-                pfv->SetCurrentFolderFlags(FWF_AUTOARRANGE, 0);
-                pfv->Release();
-                _psv->SaveViewState();
-            }
-            return 0;
-        }
-        break;
-
     case DTM_STARTWAIT:
     case DTM_ENDWAIT:
     case DTM_UIACTIVATEIO:
@@ -415,10 +378,13 @@ HRESULT CDesktop::BrowseObject(PCUIDLIST_RELATIVE pidl, UINT wFlags)
     return ShellExecuteExW(&sei) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
-HRESULT CDesktop::GetViewStateStream(DWORD grfMode, IStream** ppstm)
+// The desktop view keeps its icon layout where Windows' own desktop does: with
+// no stream from the browser, DefView uses its standard per-user view state
+// for the desktop, so icons stay where they were under Windows' shell.
+HRESULT CDesktop::GetViewStateStream(DWORD, IStream** ppstm)
 {
-    *ppstm = SHOpenRegStream2W(HKEY_CURRENT_USER, VIEWSTATE_KEY, L"ViewState", grfMode);
-    return *ppstm ? S_OK : E_FAIL;
+    *ppstm = NULL;
+    return E_NOTIMPL;
 }
 
 HRESULT CDesktop::GetControlWindow(UINT, HWND* phwnd)
