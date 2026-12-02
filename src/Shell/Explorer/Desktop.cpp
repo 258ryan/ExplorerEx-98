@@ -14,6 +14,37 @@
 #define DESKTOP_TITLE   L"Program Manager"
 
 
+// What the view, and anything else, asks the desktop for, and what it was
+// told: each different question once, to the debug output.
+static void TraceQuestion(PCWSTR kind, REFGUID what, REFIID riid, HRESULT hr)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static GUID seen[128][2];
+    static UINT cSeen;
+    AcquireSRWLockExclusive(&lock);
+    for (UINT i = 0; i < cSeen; i++)
+    {
+        if (IsEqualGUID(seen[i][0], what) && IsEqualGUID(seen[i][1], riid))
+        {
+            ReleaseSRWLockExclusive(&lock);
+            return;
+        }
+    }
+    if (cSeen < ARRAYSIZE(seen))
+    {
+        seen[cSeen][0] = what;
+        seen[cSeen][1] = riid;
+        cSeen++;
+    }
+    ReleaseSRWLockExclusive(&lock);
+
+    WCHAR szWhat[40], szRiid[40], sz[160];
+    StringFromGUID2(what, szWhat, ARRAYSIZE(szWhat));
+    StringFromGUID2(riid, szRiid, ARRAYSIZE(szRiid));
+    StringCchPrintfW(sz, ARRAYSIZE(sz), L"ExplorerEx desktop: %s %s %s -> 0x%08X\n", kind, szWhat, szRiid, hr);
+    OutputDebugStringW(sz);
+}
+
 class CDesktop : public IShellBrowser, public IServiceProvider
 {
 public:
@@ -45,6 +76,7 @@ public:
 
     // *** IServiceProvider ***
     STDMETHODIMP QueryService(REFGUID guidService, REFIID riid, void** ppv);
+    HRESULT _QueryService(REFGUID guidService, REFIID riid, void** ppv);
 
     BOOL TranslateViewAccelerator(MSG* pmsg);
     void Destroy();
@@ -135,6 +167,17 @@ HRESULT CDesktop::_CreateView()
     }
     if (SUCCEEDED(hr))
     {
+        IShellView3* psv3;
+        BOOL fView3 = SUCCEEDED(_psv->QueryInterface(IID_PPV_ARGS(&psv3)));
+        if (fView3)
+            psv3->Release();
+        WCHAR szInside[64] = L"(nothing)", sz[160];
+        HWND hwndInside = FindWindowExW(_hwndView, NULL, NULL, NULL);
+        if (hwndInside)
+            GetClassNameW(hwndInside, szInside, ARRAYSIZE(szInside));
+        StringCchPrintfW(sz, ARRAYSIZE(sz), L"ExplorerEx desktop: view %s IShellView3, holds %s\n",
+            fView3 ? L"has" : L"lacks", szInside);
+        OutputDebugStringW(sz);
         _psv->UIActivate(SVUIA_ACTIVATE_NOFOCUS);
     }
     return hr;
@@ -258,6 +301,22 @@ LRESULT CDesktop::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case DTM_ONFOCUSCHANGEIS:
         return 0;
     }
+    if (uMsg >= WM_USER)
+    {
+        static UINT seen[64], cSeen;
+        UINT i = 0;
+        while (i < cSeen && seen[i] != uMsg)
+            i++;
+        if (i == cSeen && cSeen < ARRAYSIZE(seen))
+        {
+            seen[cSeen++] = uMsg;
+            WCHAR szName[64] = L"", sz[128];
+            if (uMsg >= 0xC000)
+                GetClipboardFormatNameW(uMsg, szName, ARRAYSIZE(szName));
+            StringCchPrintfW(sz, ARRAYSIZE(sz), L"ExplorerEx desktop: unhandled message 0x%04X %s\n", uMsg, szName);
+            OutputDebugStringW(sz);
+        }
+    }
     return DefWindowProc(_hwnd, uMsg, wParam, lParam);
 }
 
@@ -295,7 +354,9 @@ HRESULT CDesktop::QueryInterface(REFIID riid, void** ppv)
         QITABENT(CDesktop, IServiceProvider),
         { 0 },
     };
-    return QISearch(this, qit, riid, ppv);
+    HRESULT hr = QISearch(this, qit, riid, ppv);
+    TraceQuestion(L"QueryInterface", GUID_NULL, riid, hr);
+    return hr;
 }
 
 ULONG CDesktop::AddRef()
@@ -374,10 +435,16 @@ HRESULT CDesktop::QueryActiveShellView(IShellView** ppshv)
 
 HRESULT CDesktop::QueryService(REFGUID guidService, REFIID riid, void** ppv)
 {
-    // SID_SShellDesktop (shlguid.h) is how the view, and everyone else, tells
-    // the desktop's browser from a folder window's: answered, the view draws
-    // as the desktop (transparent icons and labels over the wallpaper) and
-    // offers the desktop's own menus.
+    HRESULT hr = _QueryService(guidService, riid, ppv);
+    TraceQuestion(L"QueryService", guidService, riid, hr);
+    return hr;
+}
+
+HRESULT CDesktop::_QueryService(REFGUID guidService, REFIID riid, void** ppv)
+{
+    // SID_SShellDesktop (shlguid.h) names the desktop's browser. Answering it
+    // alone does not make Windows' view draw as the desktop (tested on a real
+    // machine); what else it asks is in the debug output (TraceQuestion).
     if (IsEqualGUID(guidService, SID_SShellBrowser) || IsEqualGUID(guidService, SID_STopLevelBrowser) ||
         IsEqualGUID(guidService, SID_SShellDesktop))
         return QueryInterface(riid, ppv);

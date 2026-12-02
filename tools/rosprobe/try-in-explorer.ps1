@@ -2,6 +2,7 @@
 # Windows 98 files, lets ExplorerEx run as its Explorer, and records what happens.
 # -Quick: install, open two folders, look, and stop. For repeated tries.
 param([Parameter(Mandatory)][string]$Work, [switch]$Quick)
+. "$PSScriptRoot\desktop-probe.ps1"
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -305,6 +306,7 @@ $listener = Start-Process "$Work\debuglog.exe" -PassThru -NoNewWindow -RedirectS
 Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier started
 $begin = Get-Date
 State 'before'
+DesktopWindows "Windows' own"
 
 # Where Windows' own shell keeps desktop and folder window state, so ExplorerEx
 # writes the same places: a folder opened, moved and closed in Windows' window.
@@ -776,6 +778,7 @@ if ($Quick) {
 }
 Idle 10 'after installing'
 State 'settled'
+DesktopWindows "ExplorerEx's, settled"
 
 "===== preparing the hooks again, to see what the loader says"
 & "$installed\ExplorerEx.Loader.exe" prepare "$installed" 2>&1 | ForEach-Object { "  $_" }
@@ -855,6 +858,7 @@ $img = Get-ChildItem "$env:WINDIR\Web\Wallpaper" -Recurse -Include *.jpg | Selec
 "IDesktopWallpaper.SetWallpaper($($img.FullName)): $([Wallpaper]::Set($img.FullName))"
 Start-Sleep 5
 State 'wallpaper'
+DesktopWindows "ExplorerEx's, after the wallpaper changed"
 
 $diagnose = "$installed\FolderWindows\diagnose.ps1"
 if (Test-Path $diagnose) {
