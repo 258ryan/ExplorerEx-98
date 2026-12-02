@@ -44,6 +44,9 @@
     <ClCompile Include="unicpp\startpin.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="unicpp\FolderOpen.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\Inc\COWSite.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

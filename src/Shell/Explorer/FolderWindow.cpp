@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "cabinet.h"
 #include "FolderWindow.h"
+#include "FolderOpen.h"
 #include <shldisp.h>     // IAutoComplete2
 
 // ExplorerEx's folder window. The frame is the shell browser (IShellBrowser)
@@ -1455,4 +1456,65 @@ HRESULT ExplorerExOpenFolder(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
         return E_FAIL;
     }
     return S_OK;
+}
+
+// *** the folder host: folders other programs open (FolderOpen.h) ***
+
+// An ID list from another process: its items must end inside what was sent.
+static BOOL IsWholeIDList(const BYTE* pb, DWORD cb)
+{
+    DWORD offset = 0;
+    while (offset + sizeof(USHORT) <= cb)
+    {
+        USHORT cbItem;
+        CopyMemory(&cbItem, pb + offset, sizeof(cbItem));
+        if (cbItem == 0)
+            return TRUE;
+        if (cbItem < sizeof(USHORT) || cbItem > cb - offset)
+            return FALSE;
+        offset += cbItem;
+    }
+    return FALSE;
+}
+
+static LRESULT CALLBACK FolderHostWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    if (uMsg == WM_COPYDATA)
+    {
+        const COPYDATASTRUCT* pcds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        if (!pcds || pcds->dwData != EXPLOREREX_FOLDEROPEN_MAGIC || !pcds->lpData ||
+            pcds->cbData < sizeof(DWORD) + sizeof(USHORT))
+            return 0;
+        const BYTE* pb = static_cast<const BYTE*>(pcds->lpData);
+        DWORD flags;
+        CopyMemory(&flags, pb, sizeof(flags));
+        const DWORD cbList = pcds->cbData - sizeof(DWORD);
+        if (!IsWholeIDList(pb + sizeof(DWORD), cbList))
+            return 0;
+        PIDLIST_ABSOLUTE pidl = static_cast<PIDLIST_ABSOLUTE>(CoTaskMemAlloc(cbList));
+        if (!pidl)
+            return 0;
+        CopyMemory(pidl, pb + sizeof(DWORD), cbList);
+        HRESULT hr = ExplorerExOpenFolder(pidl, (flags & EXPLOREREX_FOLDEROPEN_EXPLORE) != 0);
+        CoTaskMemFree(pidl);
+        return SUCCEEDED(hr) ? 1 : 0;
+    }
+    return DefWindowProc(hwnd, uMsg, wParam, lParam);
+}
+
+void ExplorerExStartFolderHost()
+{
+    static HWND s_hwndHost;
+    if (s_hwndHost)
+        return;
+    WNDCLASSEXW wc = { sizeof(wc) };
+    wc.lpfnWndProc = FolderHostWndProc;
+    wc.hInstance = hinstCabinet;
+    wc.lpszClassName = EXPLOREREX_FOLDERHOST_CLASS;
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return;
+    s_hwndHost = CreateWindowExW(0, EXPLOREREX_FOLDERHOST_CLASS, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, hinstCabinet, NULL);
+    // programs running without elevation may hand folders to an elevated shell
+    if (s_hwndHost)
+        ChangeWindowMessageFilterEx(s_hwndHost, WM_COPYDATA, MSGFLT_ALLOW, NULL);
 }

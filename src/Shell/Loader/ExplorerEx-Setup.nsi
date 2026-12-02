@@ -331,6 +331,33 @@ Section "Windows 98 folder windows" SecFolders
 SectionEnd
 
 ;--------------------------------
+; ExplorerEx's own folder windows: folders that any program opens, explores or
+; opens in a new window go to them, through ExplorerEx.Shell32.dll's verb handler
+; (see src\Shell\Inc\FolderOpen.h). Written after the section above, which may
+; clear older folder verbs.
+
+!define FOLDEROPEN_CLSID "{D938119F-B8E1-44DE-BE7A-FCE71378FC3C}"
+
+!macro FolderVerbToExplorerEx verb
+    WriteRegStr HKCU "Software\Classes\Folder\shell\${verb}\command" "DelegateExecute" "${FOLDEROPEN_CLSID}"
+!macroend
+
+!macro FolderVerbToWindows verb
+    DeleteRegValue HKCU "Software\Classes\Folder\shell\${verb}\command" "DelegateExecute"
+    DeleteRegKey /ifempty HKCU "Software\Classes\Folder\shell\${verb}\command"
+    DeleteRegKey /ifempty HKCU "Software\Classes\Folder\shell\${verb}"
+!macroend
+
+Section "-ExplorerEx folder windows"
+    WriteRegStr HKCU "Software\Classes\CLSID\${FOLDEROPEN_CLSID}" "" "ExplorerEx folder window"
+    WriteRegStr HKCU "Software\Classes\CLSID\${FOLDEROPEN_CLSID}\InprocServer32" "" "$INSTDIR\ExplorerEx.Shell32.dll"
+    WriteRegStr HKCU "Software\Classes\CLSID\${FOLDEROPEN_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
+    !insertmacro FolderVerbToExplorerEx "open"
+    !insertmacro FolderVerbToExplorerEx "explore"
+    !insertmacro FolderVerbToExplorerEx "opennewwindow"
+SectionEnd
+
+;--------------------------------
 ; Translation sections
 
 SectionGroup "Language Packs" SecLangs
@@ -374,6 +401,12 @@ SectionEnd
 Section "Uninstall"
     ; Stop Explorer before removing files
     !insertmacro StopExplorer
+
+    ; Folders open in Windows' own windows again
+    !insertmacro FolderVerbToWindows "open"
+    !insertmacro FolderVerbToWindows "explore"
+    !insertmacro FolderVerbToWindows "opennewwindow"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${FOLDEROPEN_CLSID}"
 
     ; Remove DXGI proxy with TrustedInstaller handling
     ${If} ${FileExists} "$WINDIR\dxgi.dll"

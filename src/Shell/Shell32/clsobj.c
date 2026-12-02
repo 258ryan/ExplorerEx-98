@@ -8,6 +8,7 @@ EXTERN_C const CLSID CLSID_StartMenuFolder;
 EXTERN_C const CLSID CLSID_ProgramsFolder;
 EXTERN_C const CLSID CLSID_ProgramsFolderAndFastItems;
 EXTERN_C const CLSID CLSID_StartMenuPin;
+EXTERN_C const CLSID CLSID_ExplorerExFolderOpen;
 
 EXTERN_C HRESULT CStartMenu_CreateInstance(IUnknown*, REFIID, void**);
 EXTERN_C HRESULT CPersonalStartMenu_CreateInstance(IUnknown*, REFIID, void**);
@@ -15,6 +16,7 @@ EXTERN_C HRESULT CStartMenuFolder_CreateInstance(IUnknown*, REFIID, void**);
 EXTERN_C HRESULT CProgramsFolder_CreateInstance(IUnknown*, REFIID, void**);
 EXTERN_C HRESULT CProgramsFolderAndFastItems_CreateInstance(IUnknown*, REFIID, void**);
 EXTERN_C HRESULT CStartMenuPin_CreateInstance(IUnknown*, REFIID, void**);
+EXTERN_C HRESULT CFolderOpen_CreateInstance(IUnknown*, REFIID, void**);
 
 typedef struct
 {
@@ -73,7 +75,8 @@ static const CLASS_ENTRY classes[] = {
     { &factoryVtbl, &CLSID_PersonalStartMenu, CPersonalStartMenu_CreateInstance },
     { &factoryVtbl, &CLSID_StartMenuFolder, CStartMenuFolder_CreateInstance },
     { &factoryVtbl, &CLSID_ProgramsFolder, CProgramsFolder_CreateInstance },
-    { &factoryVtbl, &CLSID_ProgramsFolderAndFastItems, CProgramsFolderAndFastItems_CreateInstance }
+    { &factoryVtbl, &CLSID_ProgramsFolderAndFastItems, CProgramsFolderAndFastItems_CreateInstance },
+    { &factoryVtbl, &CLSID_ExplorerExFolderOpen, CFolderOpen_CreateInstance }
 };
 
 STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv)
@@ -86,7 +89,8 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv)
     {
         if (IsEqualCLSID(rclsid, classes[i].pclsid))
         {
-            if (!ExplorerExShell32_EnsureRuntimeInit())
+            // The folder verbs run in any program and need none of the shell's private imports.
+            if (classes[i].pclsid != &CLSID_ExplorerExFolderOpen && !ExplorerExShell32_EnsureRuntimeInit())
                 return CO_E_ERRORINDLL;
             return FactoryQueryInterface((IClassFactory*)&classes[i], riid, ppv);
         }

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "FolderWindow.h"
 #include "cocreateinstancehook.h"
 #include "shfusion.h"
 #include "cabinet.h"
@@ -1212,6 +1213,7 @@ HANDLE CreateDesktopAndTray()
         {
             // cache the handle to the desktop...
             hDesktop = SHCreateDesktop(c_tray.GetDeskTray());
+            ExplorerExStartFolderHost();    // folders other programs open
 #ifdef EXEX_DLL
             if (hDesktop)
                 PostMessage(v_hwndTray, TM_SHOWTRAYBALLOON, TRUE, 0);

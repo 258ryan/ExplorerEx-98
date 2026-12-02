@@ -8,3 +8,7 @@
 // Opens the folder (an absolute ID list) in a new folder window. fExplore asks
 // for the Explorer form, with the folder tree.
 HRESULT ExplorerExOpenFolder(PCIDLIST_ABSOLUTE pidl, BOOL fExplore);
+
+// Starts the folder host on the calling (shell) thread: folders other programs
+// open come to it (FolderOpen.h) and open in ExplorerEx's folder windows.
+void ExplorerExStartFolderHost();
