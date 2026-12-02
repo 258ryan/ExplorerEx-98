@@ -1,8 +1,6 @@
 #include "pch.h"
 #include "desktopp.h"
 #include "cabinet.h"
-#include <shlwapi.h>
-#include "../Explorer/Desktop.h"
 
 HWND hwnd_desktop;
 static WNDPROC g_prevTrayProc;
@@ -59,48 +57,12 @@ void ShimDesktop(BOOL fWindowsDesktop)
 	PostMessage(hwnd_desktop, 0x40B, 0, 0); //pins
 }
 
-// ExplorerEx's own desktop (Desktop.cpp) is the default. Windows' desktop, from
-// shell32, is used when the user turned ours off or it could not start.
-static BOOL g_fOurDesktop; // the desktop there is, is ExplorerEx's
-
-#define ADVANCED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
-// Set while our desktop starts. Should the shell stop in that time, the next one
-// finds it and keeps Windows' desktop. Installing again removes it.
-#define STARTING_VALUE L"ExplorerExDesktopStarting"
-
-static DWORD AdvancedSetting(PCWSTR name, DWORD fallback)
-{
-	DWORD value = fallback, size = sizeof(value);
-	if (SHGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, name, NULL, &value, &size) != ERROR_SUCCESS)
-		return fallback;
-	return value;
-}
-
-static void CALLBACK DesktopHasStarted(HWND, UINT, UINT_PTR id, DWORD)
-{
-	KillTimer(NULL, id);
-	SHDeleteValueW(HKEY_CURRENT_USER, ADVANCED_KEY, STARTING_VALUE);
-}
-
+// The desktop is Windows' own, from shell32: Microsoft's desktop window and
+// folder view, which ExplorerEx's taskbar works with.
 HANDLE SHCreateDesktop(IDeskTray* pdtray)
 {
-	HANDLE ret = NULL;
-	if (AdvancedSetting(L"ExplorerExDesktop", 1) && !AdvancedSetting(STARTING_VALUE, 0))
-	{
-		DWORD starting = 1;
-		SHSetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, STARTING_VALUE, REG_DWORD, &starting, sizeof(starting));
-		ret = ExplorerExCreateDesktop(pdtray);
-		g_fOurDesktop = ret != NULL;
-		if (g_fOurDesktop)
-			SetTimer(NULL, 0, 30000, DesktopHasStarted);
-		else
-			SHDeleteValueW(HKEY_CURRENT_USER, ADVANCED_KEY, STARTING_VALUE);
-	}
-	if (!ret)
-		ret = fSHCreateDesktop(pdtray);
-	ShimDesktop(!g_fOurDesktop);
-	if (g_fOurDesktop && hEvent_DesktopVisible)
-		SetEvent(hEvent_DesktopVisible); // programs waiting for the desktop may start
+	HANDLE ret = fSHCreateDesktop(pdtray);
+	ShimDesktop(TRUE);
 	return ret;
 }
 
@@ -117,7 +79,7 @@ BOOL SHCreateFromDesktop(PNEWFOLDERINFO pfi)
 BOOL SHDesktopMessageLoop(HANDLE hDesktop)
 {
 	
-	return g_fOurDesktop ? ExplorerExDesktopMessageLoop(hDesktop) : fSHDesktopMessageLoop(hDesktop);
+	return fSHDesktopMessageLoop(hDesktop);
 }
 
 BOOL SHExplorerParseCmdLine(PNEWFOLDERINFO pfi)

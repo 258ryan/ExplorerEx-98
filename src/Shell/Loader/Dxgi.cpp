@@ -283,25 +283,6 @@ static HRESULT InstallImmersiveMenuHooks(PCWSTR directory)
     return firstFailure;
 }
 
-// Windows' Explorer runs shell32's SHDesktopMessageLoop (ordinal 201) on the
-// desktop it was given. That loop knows only Windows' own desktop object, so for
-// ExplorerEx's desktop, ExplorerEx's own loop runs instead.
-using DesktopLoopFn = BOOL (WINAPI*)(HANDLE desktop);
-static DesktopLoopFn g_originalDesktopLoop;
-
-static BOOL WINAPI DesktopMessageLoopHook(HANDLE desktop)
-{
-    static DesktopLoopFn isOurs, loop;
-    if (g_payload && !isOurs)
-    {
-        isOurs = reinterpret_cast<DesktopLoopFn>(GetProcAddress(g_payload, "ExplorerExIsDesktop"));
-        loop = reinterpret_cast<DesktopLoopFn>(GetProcAddress(g_payload, "ExplorerExDesktopMessageLoop"));
-    }
-    if (isOurs && loop && isOurs(desktop))
-        return loop(desktop);
-    return g_originalDesktopLoop(desktop);
-}
-
 // Hooks one of shell32's exports, by name or ordinal.
 template <typename Function>
 static HRESULT HookShell32(PCSTR name, Function* original, Function hook)
@@ -468,10 +449,6 @@ static HRESULT InstallExplorerHook()
     {
         g_payload = payload;
         Report(L"CreateDesktopAndTray hook installed", hr);
-        HRESULT desktopLoop = HookShell32(MAKEINTRESOURCEA(201), &g_originalDesktopLoop,
-            &DesktopMessageLoopHook);
-        Report(SUCCEEDED(desktopLoop) ? L"desktop message loop hook installed" :
-            L"desktop message loop hook not installed", desktopLoop);
         // Optional and independent: a failure leaves ExplorerEx fully working.
         HRESULT shell32Fixes = InstallShell32Fixes(directory);
         if (FAILED(shell32Fixes))

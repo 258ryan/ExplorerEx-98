@@ -499,8 +499,15 @@ BOOL Win98StartCommand(HWND hwnd, UINT command)
         ShellExecuteW(hwnd, NULL, L"ms-settings:personalization", NULL, NULL, SW_SHOWNORMAL);
         return TRUE;
     case IDM_DESKTOPHTML_UPDATE:
-        if (v_hwndDesktop)
-            PostMessage(v_hwndDesktop, WM_USER + 93 /* DTM_UPDATENOW */, 0, 0);
+        // the desktop shows its items afresh
+        {
+            PIDLIST_ABSOLUTE pidlDesktop;
+            if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_Desktop, 0, NULL, &pidlDesktop)))
+            {
+                SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, pidlDesktop, NULL);
+                ILFree(pidlDesktop);
+            }
+        }
         return TRUE;
     case IDM_FOLDERPROPERTIES:
         ShellExecuteW(hwnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
