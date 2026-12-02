@@ -1,10 +1,14 @@
 #include <windows.h>
 #include <cstring>
 #include <strsafe.h>
+#include <shlobj.h>
+#include <shlwapi.h>
 #include <KNSoft/SlimDetours/SlimDetours.h>
 #include "LoaderCommon.h"
+#include "../Inc/FolderOpen.h"
 
 #pragma comment(lib, "KNSoft.SlimDetours.lib")
+#pragma comment(lib, "ole32.lib")
 
 using CreateDesktopAndTrayFn = HANDLE (__cdecl*)();
 using InitializeExplorerExFn = HRESULT (WINAPI*)();
@@ -309,6 +313,79 @@ static HRESULT HookShell32(PCSTR name, Function* original, Function hook)
     return SlimDetoursInlineHook(TRUE, reinterpret_cast<PVOID*>(original), reinterpret_cast<PVOID>(hook));
 }
 
+// A further explorer.exe that names a folder ("explorer C:\\", "explorer /e,",
+// "explorer shell:::{...}") would otherwise open it in Windows' own folder
+// window, in a process of its own. With ExplorerEx's shell running, the folder
+// goes to its folder windows instead and this process ends. Anything else on
+// the command line (/root, a file, a /factory COM server) is left to Windows.
+static bool HandOffFolderCommandLine()
+{
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv)
+        return false;
+
+    // explorer's switches are comma-separated: "/e,/select,C:\\Windows"
+    WCHAR args[2048] = L"";
+    for (int i = 1; i < argc; i++)
+    {
+        if (FAILED(StringCchCatW(args, ARRAYSIZE(args), i > 1 ? L"," : L"")) ||
+            FAILED(StringCchCatW(args, ARRAYSIZE(args), argv[i])))
+        {
+            LocalFree(argv);
+            return false;
+        }
+    }
+    LocalFree(argv);
+
+    DWORD flags = 0;
+    bool select = false;
+    WCHAR path[2048] = L"";
+    for (PWSTR context = nullptr, token = wcstok_s(args, L",", &context); token;
+        token = wcstok_s(nullptr, L",", &context))
+    {
+        StrTrimW(token, L" \t\"");
+        if (!*token)
+            continue;
+        if (!lstrcmpiW(token, L"/e"))
+            flags |= EXPLOREREX_FOLDEROPEN_EXPLORE;
+        else if (!lstrcmpiW(token, L"/n") || !lstrcmpiW(token, L"/separate") || !lstrcmpiW(token, L"/idlist"))
+            continue;
+        else if (!lstrcmpiW(token, L"/select"))
+            select = true;
+        else if (token[0] == L'/' || token[0] == L'-' || *path)
+            return false;   // /root, /factory, -Embedding and the like: Windows' to handle
+        else if (FAILED(StringCchCopyW(path, ARRAYSIZE(path), token)))
+            return false;
+    }
+    if (!*path && !(flags & EXPLOREREX_FOLDEROPEN_EXPLORE))
+        return false;       // a bare explorer.exe: Windows decides
+
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)))
+        return false;
+    bool handled = false;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    HRESULT hr = *path ? SHParseDisplayName(path, nullptr, &pidl, 0, nullptr)
+                       : SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &pidl);
+    if (SUCCEEDED(hr) && select && !ILIsEmpty(pidl))
+        ILRemoveLastID(pidl);   // the folder it is in; selecting the item is left undone
+    if (SUCCEEDED(hr))
+    {
+        SFGAOF attributes = 0;
+        IShellItem* item;
+        if (SUCCEEDED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&item))))
+        {
+            item->GetAttributes(SFGAO_FOLDER, &attributes);
+            item->Release();
+        }
+        if (attributes & SFGAO_FOLDER)
+            handled = ExplorerExSendFolder(pidl, flags) != FALSE;
+        CoTaskMemFree(pidl);
+    }
+    CoUninitialize();
+    return handled;
+}
+
 static HRESULT InstallExplorerHook()
 {
     if (GetSystemMetrics(SM_CLEANBOOT))
@@ -316,7 +393,14 @@ static HRESULT InstallExplorerHook()
     // A further explorer.exe needs nothing: its folder windows come from
     // ExplorerFrame.dll, which ExplorerEx's own replaces.
     if (GetShellWindow() || FindWindowW(L"Shell_TrayWnd", nullptr))
+    {
+        if (HandOffFolderCommandLine())
+        {
+            Report(L"folder handed to the ExplorerEx shell", S_OK);
+            ExitProcess(0);
+        }
         return S_FALSE;
+    }
 
     WCHAR directory[MAX_PATH];
     HRESULT hr = GetExplorerExDirectory(directory);

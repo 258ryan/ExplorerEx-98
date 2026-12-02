@@ -152,30 +152,8 @@ HRESULT CFolderOpen::_Open(IShellItem* psi)
         return hr;
 
     BOOL fOpened = _BrowseInSite(pidl);
-    HWND hwndHost = fOpened ? NULL : FindWindowExW(HWND_MESSAGE, NULL, EXPLOREREX_FOLDERHOST_CLASS, NULL);
-    if (hwndHost)
-    {
-        const UINT cbList = ILGetSize(pidl);
-        const DWORD cbData = sizeof(DWORD) + cbList;
-        BYTE* pbData = static_cast<BYTE*>(LocalAlloc(LPTR, cbData));
-        if (pbData)
-        {
-            const DWORD flags = _fExplore ? EXPLOREREX_FOLDEROPEN_EXPLORE : 0;
-            CopyMemory(pbData, &flags, sizeof(flags));
-            CopyMemory(pbData + sizeof(flags), pidl, cbList);
-            COPYDATASTRUCT cds = { EXPLOREREX_FOLDEROPEN_MAGIC, cbData, pbData };
-
-            // the new window may come to the front
-            DWORD dwProcess = 0;
-            GetWindowThreadProcessId(hwndHost, &dwProcess);
-            AllowSetForegroundWindow(dwProcess);
-
-            DWORD_PTR result = 0;
-            fOpened = SendMessageTimeoutW(hwndHost, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds),
-                SMTO_ABORTIFHUNG, 10000, &result) && result == 1;
-            LocalFree(pbData);
-        }
-    }
+    if (!fOpened)
+        fOpened = ExplorerExSendFolder(pidl, _fExplore ? EXPLOREREX_FOLDEROPEN_EXPLORE : 0);
 
     if (!fOpened)
     {
