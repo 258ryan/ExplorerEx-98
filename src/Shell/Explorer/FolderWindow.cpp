@@ -33,6 +33,16 @@
 #define IDM_FW_ADDRESSBAR   (FCIDM_BROWSERFIRST + 0x11A)
 #define IDM_FW_STATUSBAR    (FCIDM_BROWSERFIRST + 0x11B)
 #define IDM_FW_ABOUT        (FCIDM_BROWSERFIRST + 0x11C)
+#define IDM_FW_BAR_SEARCH   (FCIDM_BROWSERFIRST + 0x120)
+#define IDM_FW_BAR_FAVORITES (FCIDM_BROWSERFIRST + 0x121)
+#define IDM_FW_BAR_HISTORY  (FCIDM_BROWSERFIRST + 0x122)
+#define IDM_FW_BAR_FOLDERS  (FCIDM_BROWSERFIRST + 0x123)
+#define IDM_FW_BAR_CLOSE    (FCIDM_BROWSERFIRST + 0x124)
+#define IDM_FW_SEARCH_NOW   (FCIDM_BROWSERFIRST + 0x125)
+#define IDC_SEARCHEDIT      (FCIDM_BROWSERFIRST + 0x126)
+
+// The Explorer bars, in the order of View > Explorer Bar
+enum EXPLORERBAR { BAR_NONE, BAR_SEARCH, BAR_FAVORITES, BAR_HISTORY, BAR_FOLDERS };
 
 #define BAND_TOOLBAR        0
 #define BAND_ADDRESS        1
@@ -75,7 +85,7 @@ public:
     STDMETHODIMP QueryService(REFGUID guidService, REFIID riid, void** ppv);
 
     // *** INameSpaceTreeControlEvents: the Folders pane ***
-    STDMETHODIMP OnItemClick(IShellItem*, NSTCEHITTEST, NSTCECLICKTYPE) { return S_FALSE; }
+    STDMETHODIMP OnItemClick(IShellItem* psi, NSTCEHITTEST hit, NSTCECLICKTYPE click);
     STDMETHODIMP OnPropertyItemCommit(IShellItem*) { return S_FALSE; }
     STDMETHODIMP OnItemStateChanging(IShellItem*, NSTCITEMSTATE, NSTCITEMSTATE) { return S_OK; }
     STDMETHODIMP OnItemStateChanged(IShellItem*, NSTCITEMSTATE, NSTCITEMSTATE) { return S_OK; }
@@ -115,9 +125,14 @@ private:
     void _OnCommand(UINT id, WPARAM wParam, LPARAM lParam);
     void _OnInitMenuPopup(HMENU hmenu);
     BOOL _FocusInAddress();
-    void _CreateTree();
+    void _ShowBar(EXPLORERBAR bar);
+    void _CloseBar();
+    void _LayoutBar(const RECT& rcBar);
+    void _CreateTree(EXPLORERBAR bar);
     void _DestroyTree();
     void _SyncTree();
+    void _Search();
+    BOOL _FocusInBar();
     void _LoadPlacement();
     void _SavePlacement();
 
@@ -142,13 +157,22 @@ private:
     int _cxTree;
     BOOL _fSyncingTree;             // the tree is being moved to the folder shown
     BOOL _fDragSplitter;
+    EXPLORERBAR _bar;               // the Explorer bar shown on the left, if any
+    HWND _hwndBarTitle;
+    HWND _hwndBarClose;
+    HWND _hwndSearchLabel;
+    HWND _hwndSearchEdit;
+    HWND _hwndSearchGo;
+    HFONT _hfontMarlett;            // the close button's cross
 };
 
 CFolderWindow::CFolderWindow() :
     _cRef(1), _hwnd(NULL), _hwndRebar(NULL), _hwndToolbar(NULL), _hwndAddress(NULL), _hwndStatus(NULL),
     _hwndView(NULL), _psv(NULL), _hmenuFrame(NULL), _hiconSmall(NULL), _hiconLarge(NULL), _pidl(NULL),
     _iHistory(0), _fExplore(FALSE), _pnstc(NULL), _hwndTree(NULL), _dwTreeCookie(0),
-    _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE)
+    _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE), _bar(BAR_NONE),
+    _hwndBarTitle(NULL), _hwndBarClose(NULL), _hwndSearchLabel(NULL), _hwndSearchEdit(NULL), _hwndSearchGo(NULL),
+    _hfontMarlett(NULL)
 {
 }
 
@@ -197,7 +221,7 @@ BOOL CFolderWindow::Create(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
     _CreateBars();
     _LoadPlacement();
     if (_fExplore)
-        _CreateTree();
+        _ShowBar(BAR_FOLDERS);
     if (FAILED(_Navigate(pidl, NAV_NEW)))
     {
         DestroyWindow(_hwnd);
@@ -238,6 +262,8 @@ void CFolderWindow::_CreateBars()
             { iHist + HIST_BACK,         IDM_FW_BACK,       0,               BTNS_BUTTON, {0}, 0, (INT_PTR)L"Back" },
             { iHist + HIST_FORWARD,      IDM_FW_FORWARD,    0,               BTNS_BUTTON, {0}, 0, (INT_PTR)L"Forward" },
             { iView + VIEW_PARENTFOLDER, IDM_FW_UP,         0,               BTNS_BUTTON, {0}, 0, (INT_PTR)L"Up" },
+            { 0,                         0,                 TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
+            { iStd + STD_FIND,           IDM_FW_BAR_SEARCH, TBSTATE_ENABLED, BTNS_CHECK,  {0}, 0, (INT_PTR)L"Search" },
             { 0,                         0,                 TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
             { iStd + STD_CUT,            IDM_FW_CUT,        TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Cut" },
             { iStd + STD_COPY,           IDM_FW_COPY,       TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, (INT_PTR)L"Copy" },
@@ -333,6 +359,14 @@ void CFolderWindow::_AddMenus(HMENU hmenu)
             AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_CLOSE, L"&Close");
             break;
         case FCIDM_MENU_VIEW:
+            if (HMENU hmenuBars = CreatePopupMenu())
+            {
+                AppendMenuW(hmenuBars, MF_STRING, IDM_FW_BAR_SEARCH, L"&Search\tCtrl+E");
+                AppendMenuW(hmenuBars, MF_STRING, IDM_FW_BAR_FAVORITES, L"&Favorites");
+                AppendMenuW(hmenuBars, MF_STRING, IDM_FW_BAR_HISTORY, L"&History");
+                AppendMenuW(hmenuBars, MF_STRING, IDM_FW_BAR_FOLDERS, L"F&olders");
+                AppendMenuW(hmenuPopup, MF_POPUP, (UINT_PTR)hmenuBars, L"&Explorer Bar");
+            }
             AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_TOOLBAR, L"&Toolbar");
             AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_ADDRESSBAR, L"&Address Bar");
             AppendMenuW(hmenuPopup, MF_STRING, IDM_FW_STATUSBAR, L"Status &Bar");
@@ -361,9 +395,11 @@ void CFolderWindow::_Layout()
     if (!_hwnd)
         return;
     RECT rc = _ViewRect();
-    if (_hwndTree)
-        SetWindowPos(_hwndTree, NULL, 0, rc.top, rc.left - CX_SPLITTER, rc.bottom - rc.top,
-            SWP_NOZORDER | SWP_NOACTIVATE);
+    if (_bar != BAR_NONE)
+    {
+        RECT rcBar = { 0, rc.top, rc.left - CX_SPLITTER, rc.bottom };
+        _LayoutBar(rcBar);
+    }
     if (_hwndView)
         SetWindowPos(_hwndView, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
             SWP_NOZORDER | SWP_NOACTIVATE);
@@ -389,7 +425,7 @@ RECT CFolderWindow::_ViewRect()
     }
     if (rc.bottom < rc.top)
         rc.bottom = rc.top;
-    if (_hwndTree)
+    if (_bar != BAR_NONE)
     {
         int cxMax = rc.right - CX_TREE_MIN - CX_SPLITTER;
         int cx = max(CX_TREE_MIN, min(_cxTree, cxMax));
@@ -656,13 +692,24 @@ BOOL CFolderWindow::_FocusInAddress()
 // Windows 98; then the view's own keys, unless typing in the address bar.
 BOOL CFolderWindow::PreTranslate(MSG* pmsg)
 {
+    if (pmsg->message == WM_KEYDOWN && pmsg->wParam == 'E' && GetKeyState(VK_CONTROL) < 0)
+    {
+        _ShowBar(BAR_SEARCH);
+        return TRUE;
+    }
+    if (pmsg->message == WM_KEYDOWN && pmsg->wParam == VK_RETURN && _hwndSearchEdit &&
+        GetFocus() == _hwndSearchEdit)
+    {
+        _Search();
+        return TRUE;
+    }
     if (pmsg->message == WM_SYSKEYDOWN && (pmsg->wParam == VK_LEFT || pmsg->wParam == VK_RIGHT))
     {
         _GoBack(pmsg->wParam == VK_LEFT ? -1 : 1);
         return TRUE;
     }
-    if (_FocusInAddress())
-        return FALSE;
+    if (_FocusInAddress() || _FocusInBar())
+        return FALSE;   // typing there, or the bar's own keys
     if (pmsg->message == WM_KEYDOWN && pmsg->wParam == VK_BACK)
     {
         WCHAR szClass[32] = L"";
@@ -673,25 +720,193 @@ BOOL CFolderWindow::PreTranslate(MSG* pmsg)
             return TRUE;
         }
     }
-    HWND hwndFocus = GetFocus();
-    if (_hwndTree && hwndFocus && (hwndFocus == _hwndTree || IsChild(_hwndTree, hwndFocus)))
-        return FALSE;   // the Folders pane keeps its own keys
     return _psv && _psv->TranslateAccelerator(pmsg) == S_OK;
 }
 
-// *** the Folders pane: Windows' namespace tree control ***
+// *** the Explorer bars ***
 
-void CFolderWindow::_CreateTree()
+BOOL CFolderWindow::_FocusInBar()
+{
+    HWND hwndFocus = GetFocus();
+    if (!hwndFocus)
+        return FALSE;
+    HWND windows[] = { _hwndTree, _hwndSearchEdit, _hwndSearchGo, _hwndBarClose };
+    for (HWND hwnd : windows)
+        if (hwnd && (hwndFocus == hwnd || IsChild(hwnd, hwndFocus)))
+            return TRUE;
+    return FALSE;
+}
+
+// Shows the bar, or closes it when it is the one shown, as 98's buttons did.
+void CFolderWindow::_ShowBar(EXPLORERBAR bar)
+{
+    EXPLORERBAR barOld = _bar;
+    _CloseBar();
+    if (bar == barOld || bar == BAR_NONE)
+    {
+        _Layout();
+        return;
+    }
+
+    static const LPCWSTR titles[] = { L"", L"Search", L"Favorites", L"History", L"Folders" };
+    HFONT hfont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    _bar = bar;
+
+    _hwndBarTitle = CreateWindowExW(0, WC_STATICW, titles[bar], WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE |
+        SS_ENDELLIPSIS, 0, 0, 0, 0, _hwnd, NULL, hinstCabinet, NULL);
+    if (!_hfontMarlett)
+    {
+        LOGFONTW lf = {};
+        lf.lfHeight = -GetSystemMetrics(SM_CYSMSIZE) + 6;
+        lf.lfCharSet = SYMBOL_CHARSET;
+        StringCchCopyW(lf.lfFaceName, ARRAYSIZE(lf.lfFaceName), L"Marlett");
+        _hfontMarlett = CreateFontIndirectW(&lf);
+    }
+    _hwndBarClose = CreateWindowExW(0, WC_BUTTONW, L"r", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_CENTER,
+        0, 0, 0, 0, _hwnd, (HMENU)(UINT_PTR)IDM_FW_BAR_CLOSE, hinstCabinet, NULL);
+    SendMessage(_hwndBarTitle, WM_SETFONT, (WPARAM)hfont, FALSE);
+    SendMessage(_hwndBarClose, WM_SETFONT, (WPARAM)(_hfontMarlett ? _hfontMarlett : hfont), FALSE);
+
+    if (bar == BAR_SEARCH)
+    {
+        _hwndSearchLabel = CreateWindowExW(0, WC_STATICW, L"Search for files or folders named:",
+            WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 0, 0, _hwnd, NULL, hinstCabinet, NULL);
+        _hwndSearchEdit = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, _hwnd,
+            (HMENU)(UINT_PTR)IDC_SEARCHEDIT, hinstCabinet, NULL);
+        _hwndSearchGo = CreateWindowExW(0, WC_BUTTONW, L"Search &Now",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, _hwnd,
+            (HMENU)(UINT_PTR)IDM_FW_SEARCH_NOW, hinstCabinet, NULL);
+        SendMessage(_hwndSearchLabel, WM_SETFONT, (WPARAM)hfont, FALSE);
+        SendMessage(_hwndSearchEdit, WM_SETFONT, (WPARAM)hfont, FALSE);
+        SendMessage(_hwndSearchGo, WM_SETFONT, (WPARAM)hfont, FALSE);
+    }
+    else
+    {
+        _CreateTree(bar);
+    }
+
+    if (_hwndToolbar)
+        SendMessage(_hwndToolbar, TB_CHECKBUTTON, IDM_FW_BAR_SEARCH, MAKELONG(bar == BAR_SEARCH, 0));
+    _Layout();
+    if (bar == BAR_FOLDERS)
+        _SyncTree();
+    if (_hwndSearchEdit)
+        SetFocus(_hwndSearchEdit);
+}
+
+void CFolderWindow::_CloseBar()
+{
+    _DestroyTree();
+    HWND* windows[] = { &_hwndBarTitle, &_hwndBarClose, &_hwndSearchLabel, &_hwndSearchEdit, &_hwndSearchGo };
+    for (HWND* phwnd : windows)
+    {
+        if (*phwnd)
+            DestroyWindow(*phwnd);
+        *phwnd = NULL;
+    }
+    _bar = BAR_NONE;
+    if (_hwndToolbar)
+        SendMessage(_hwndToolbar, TB_CHECKBUTTON, IDM_FW_BAR_SEARCH, MAKELONG(FALSE, 0));
+}
+
+// The bar's caption (title and close button) over what it holds.
+void CFolderWindow::_LayoutBar(const RECT& rcBar)
+{
+    const int cyCaption = GetSystemMetrics(SM_CYSMCAPTION) + 2;
+    const int cxBar = max(0, (int)(rcBar.right - rcBar.left));
+    const UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    if (_hwndBarTitle)
+        SetWindowPos(_hwndBarTitle, NULL, rcBar.left + 4, rcBar.top, max(0, cxBar - cyCaption - 6), cyCaption, flags);
+    if (_hwndBarClose)
+        SetWindowPos(_hwndBarClose, NULL, rcBar.right - cyCaption + 1, rcBar.top + 2, cyCaption - 4, cyCaption - 4, flags);
+
+    int y = rcBar.top + cyCaption;
+    int cyContent = max(0, (int)(rcBar.bottom - y));
+    if (_hwndTree)
+        SetWindowPos(_hwndTree, NULL, rcBar.left, y, cxBar, cyContent, flags);
+    if (_hwndSearchLabel)
+    {
+        const int cxInner = max(0, cxBar - 12);
+        SetWindowPos(_hwndSearchLabel, NULL, rcBar.left + 6, y + 6, cxInner, 30, flags);
+        SetWindowPos(_hwndSearchEdit, NULL, rcBar.left + 6, y + 38, cxInner, 22, flags);
+        SetWindowPos(_hwndSearchGo, NULL, rcBar.left + 6, y + 68, min(cxInner, 90), 24, flags);
+    }
+}
+
+// Percent-encodes a value for a search-ms: query, as UTF-8.
+static void AppendEscaped(std::wstring& out, LPCWSTR psz)
+{
+    char utf8[1024];
+    int cb = WideCharToMultiByte(CP_UTF8, 0, psz, -1, utf8, sizeof(utf8), NULL, NULL);
+    for (int i = 0; i < cb - 1; i++)
+    {
+        unsigned char c = (unsigned char)utf8[i];
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '.' || c == '~')
+        {
+            out += (wchar_t)c;
+        }
+        else
+        {
+            WCHAR sz[4];
+            StringCchPrintfW(sz, ARRAYSIZE(sz), L"%%%02X", c);
+            out += sz;
+        }
+    }
+}
+
+// Search Now: Windows Search for the name, in the folder shown (and below it),
+// with the results shown in this window.
+void CFolderWindow::_Search()
+{
+    WCHAR szName[260] = L"";
+    if (!_hwndSearchEdit)
+        return;
+    GetWindowTextW(_hwndSearchEdit, szName, ARRAYSIZE(szName));
+    StrTrimW(szName, L" \t");
+    if (!szName[0])
+        return;
+
+    std::wstring uri = L"search-ms:displayname=";
+    AppendEscaped(uri, L"Search Results");
+    uri += L"&query=";
+    AppendEscaped(uri, szName);
+    WCHAR szFolder[MAX_PATH];
+    if (_pidl && SHGetPathFromIDListW(_pidl, szFolder))
+    {
+        uri += L"&crumb=location:";
+        AppendEscaped(uri, szFolder);
+    }
+
+    PIDLIST_ABSOLUTE pidlResults = NULL;
+    if (SUCCEEDED(SHParseDisplayName(uri.c_str(), NULL, &pidlResults, 0, NULL)) && pidlResults)
+    {
+        _Navigate(pidlResults, NAV_NEW);
+        ILFree(pidlResults);
+    }
+    else
+    {
+        MessageBeep(MB_ICONEXCLAMATION);
+    }
+}
+
+// Folders: the whole namespace, its folders only. Favorites and History: what
+// is in those folders, files and links too, opened with a click.
+void CFolderWindow::_CreateTree(EXPLORERBAR bar)
 {
     if (FAILED(CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&_pnstc))))
         return;
+    const BOOL fFolders = bar == BAR_FOLDERS;
+    REFKNOWNFOLDERID root = fFolders ? FOLDERID_Desktop : (bar == BAR_FAVORITES ? FOLDERID_Favorites : FOLDERID_History);
+    NSTCSTYLE style = NSTCS_HASEXPANDOS | NSTCS_SHOWSELECTIONALWAYS | NSTCS_HORIZONTALSCROLL |
+        (fFolders ? NSTCS_HASLINES : NSTCS_SINGLECLICKEXPAND);
     RECT rc = { 0, 0, _cxTree, 100 };
-    IShellItem* psiDesktop = NULL;
+    IShellItem* psiRoot = NULL;
     IOleWindow* pow = NULL;
-    if (SUCCEEDED(_pnstc->Initialize(_hwnd, &rc, NSTCS_HASEXPANDOS | NSTCS_HASLINES | NSTCS_SHOWSELECTIONALWAYS |
-            NSTCS_BORDER | NSTCS_HORIZONTALSCROLL)) &&
-        SUCCEEDED(SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARGS(&psiDesktop))) &&
-        SUCCEEDED(_pnstc->AppendRoot(psiDesktop, SHCONTF_FOLDERS, NSTCRS_EXPANDED, NULL)) &&
+    if (SUCCEEDED(_pnstc->Initialize(_hwnd, &rc, style)) &&
+        SUCCEEDED(SHGetKnownFolderItem(root, KF_FLAG_DEFAULT, NULL, IID_PPV_ARGS(&psiRoot))) &&
+        SUCCEEDED(_pnstc->AppendRoot(psiRoot, fFolders ? SHCONTF_FOLDERS : (SHCONTF_FOLDERS | SHCONTF_NONFOLDERS),
+            fFolders ? NSTCRS_EXPANDED : (NSTCRS_EXPANDED | NSTCRS_HIDDEN), NULL)) &&
         SUCCEEDED(_pnstc->TreeAdvise(static_cast<INameSpaceTreeControlEvents*>(this), &_dwTreeCookie)) &&
         SUCCEEDED(_pnstc->QueryInterface(IID_PPV_ARGS(&pow))) &&
         SUCCEEDED(pow->GetWindow(&_hwndTree)))
@@ -704,8 +919,8 @@ void CFolderWindow::_CreateTree()
     }
     if (pow)
         pow->Release();
-    if (psiDesktop)
-        psiDesktop->Release();
+    if (psiRoot)
+        psiRoot->Release();
 }
 
 void CFolderWindow::_DestroyTree()
@@ -724,7 +939,7 @@ void CFolderWindow::_DestroyTree()
 // The pane shows the folder the window shows.
 void CFolderWindow::_SyncTree()
 {
-    if (!_pnstc || !_pidl)
+    if (_bar != BAR_FOLDERS || !_pnstc || !_pidl)
         return;
     IShellItem* psi;
     if (SUCCEEDED(SHCreateItemFromIDList(_pidl, IID_PPV_ARGS(&psi))))
@@ -737,10 +952,34 @@ void CFolderWindow::_SyncTree()
     }
 }
 
-// A folder picked in the pane opens on the right.
+// Favorites and History: a click on a link or file opens it; folders expand.
+HRESULT CFolderWindow::OnItemClick(IShellItem* psi, NSTCEHITTEST hit, NSTCECLICKTYPE click)
+{
+    if ((_bar != BAR_FAVORITES && _bar != BAR_HISTORY) || !psi || !(hit & NSTCEHT_ONITEM) ||
+        (click & NSTCECT_BUTTON) != NSTCECT_LBUTTON || (click & NSTCECT_DBLCLICK))
+        return S_FALSE;
+    SFGAOF attributes = 0;
+    psi->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
+    if ((attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM))
+        return S_FALSE;
+    PIDLIST_ABSOLUTE pidl;
+    if (SUCCEEDED(SHGetIDListFromObject(psi, &pidl)))
+    {
+        SHELLEXECUTEINFOW sei = { sizeof(sei) };
+        sei.fMask = SEE_MASK_IDLIST | SEE_MASK_INVOKEIDLIST;
+        sei.hwnd = _hwnd;
+        sei.lpIDList = pidl;
+        sei.nShow = SW_SHOWNORMAL;
+        ShellExecuteExW(&sei);
+        ILFree(pidl);
+    }
+    return S_FALSE;
+}
+
+// A folder picked in the Folders bar opens on the right.
 HRESULT CFolderWindow::OnSelectionChanged(IShellItemArray* psiaSelection)
 {
-    if (_fSyncingTree || !psiaSelection)
+    if (_bar != BAR_FOLDERS || _fSyncingTree || !psiaSelection)
         return S_OK;
     IShellItem* psi;
     if (SUCCEEDED(psiaSelection->GetItemAt(0, &psi)))
@@ -784,7 +1023,7 @@ void CFolderWindow::_SavePlacement()
     WINDOWPLACEMENT wp = { sizeof(wp) };
     if (GetWindowPlacement(_hwnd, &wp))
         SHSetValueW(HKEY_CURRENT_USER, FOLDER_KEY, L"Placement", REG_BINARY, &wp, sizeof(wp));
-    if (_hwndTree)
+    if (_bar != BAR_NONE)
     {
         DWORD cx = (DWORD)_cxTree;
         SHSetValueW(HKEY_CURRENT_USER, FOLDER_KEY, L"TreeWidth", REG_DWORD, &cx, sizeof(cx));
@@ -829,6 +1068,13 @@ void CFolderWindow::_OnCommand(UINT id, WPARAM wParam, LPARAM lParam)
         _Layout();
         return;
     case IDM_FW_ABOUT:      ShellAboutW(_hwnd, L"Windows", NULL, NULL); return;
+    case IDM_FW_BAR_SEARCH:    _ShowBar(BAR_SEARCH); return;
+    case IDM_FW_BAR_FAVORITES: _ShowBar(BAR_FAVORITES); return;
+    case IDM_FW_BAR_HISTORY:   _ShowBar(BAR_HISTORY); return;
+    case IDM_FW_BAR_FOLDERS:   _ShowBar(BAR_FOLDERS); return;
+    case IDM_FW_BAR_CLOSE:     _ShowBar(BAR_NONE); _Layout(); return;
+    case IDM_FW_SEARCH_NOW:    _Search(); return;
+    case IDC_SEARCHEDIT:       return;   // its own notices
     }
 
     // the view's own commands, from its merged menus
@@ -843,6 +1089,10 @@ void CFolderWindow::_OnInitMenuPopup(HMENU hmenu)
     EnableMenuItem(hmenu, IDM_FW_UP, MF_BYCOMMAND | (_pidl && !ILIsEmpty(_pidl) ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(hmenu, IDM_FW_TOOLBAR, MF_BYCOMMAND | (_IsBandShown(BAND_TOOLBAR) ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hmenu, IDM_FW_ADDRESSBAR, MF_BYCOMMAND | (_IsBandShown(BAND_ADDRESS) ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenu, IDM_FW_BAR_SEARCH, MF_BYCOMMAND | (_bar == BAR_SEARCH ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenu, IDM_FW_BAR_FAVORITES, MF_BYCOMMAND | (_bar == BAR_FAVORITES ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenu, IDM_FW_BAR_HISTORY, MF_BYCOMMAND | (_bar == BAR_HISTORY ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenu, IDM_FW_BAR_FOLDERS, MF_BYCOMMAND | (_bar == BAR_FOLDERS ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hmenu, IDM_FW_STATUSBAR, MF_BYCOMMAND | (IsWindowVisible(_hwndStatus) ? MF_CHECKED : MF_UNCHECKED));
 }
 
@@ -861,7 +1111,7 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     // the bar between the Folders pane and the folder: drag to size the pane
     case WM_SETCURSOR:
-        if (_hwndTree && (HWND)wParam == _hwnd && LOWORD(lParam) == HTCLIENT)
+        if (_bar != BAR_NONE && (HWND)wParam == _hwnd && LOWORD(lParam) == HTCLIENT)
         {
             POINT pt;
             GetCursorPos(&pt);
@@ -876,7 +1126,7 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_LBUTTONDOWN:
-        if (_hwndTree)
+        if (_bar != BAR_NONE)
         {
             RECT rc = _ViewRect();
             int x = GET_X_LPARAM(lParam);
@@ -956,7 +1206,10 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     case WM_DESTROY:
         _SavePlacement();
-        _DestroyTree();
+        _CloseBar();
+        if (_hfontMarlett)
+            DeleteObject(_hfontMarlett);
+        _hfontMarlett = NULL;
         if (_psv)
         {
             _psv->UIActivate(SVUIA_DEACTIVATE);
