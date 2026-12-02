@@ -186,6 +186,12 @@ LRESULT CDesktop::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         PaintDesktop(reinterpret_cast<HDC>(wParam));
         return 1;
 
+    // The icons are drawn transparently: the view asks for the wallpaper behind
+    // them, or icons that move leave their old pictures behind.
+    case WM_PRINTCLIENT:
+        PaintDesktop(reinterpret_cast<HDC>(wParam));
+        return 0;
+
     case WM_SIZE:
         if (_hwndView)
             SetWindowPos(_hwndView, NULL, 0, 0, LOWORD(lParam), HIWORD(lParam), SWP_NOZORDER | SWP_NOACTIVATE);
