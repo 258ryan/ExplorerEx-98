@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <cstring>
 #include <strsafe.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <KNSoft/SlimDetours/SlimDetours.h>
