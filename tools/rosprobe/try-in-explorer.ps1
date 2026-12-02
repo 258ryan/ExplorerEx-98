@@ -828,6 +828,34 @@ Start-Process explorer.exe -ArgumentList 'shell:::{26EE0668-A00A-44D7-9371-BEB06
 Start-Sleep 10
 State 'controlpanel'
 
+"===== wallpaper, as Settings sets it (IDesktopWallpaper)"
+$wpDumps = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\SystemSettings.exe'
+New-Item -Path $wpDumps -Force | Out-Null
+Set-ItemProperty -Path $wpDumps -Name DumpFolder -Value "$log\dumps" -Type ExpandString
+Set-ItemProperty -Path $wpDumps -Name DumpType -Value 1 -Type DWord
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IDesktopWallpaper {
+    void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitorID, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
+}
+public static class Wallpaper {
+    public static string Set(string path) {
+        try {
+            var t = Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD"));
+            var w = (IDesktopWallpaper)Activator.CreateInstance(t);
+            w.SetWallpaper(null, path);
+            return "set";
+        } catch (Exception e) { return e.GetType().Name + " 0x" + e.HResult.ToString("X8") + ": " + e.Message; }
+    }
+}
+'@
+$img = Get-ChildItem "$env:WINDIR\Web\Wallpaper" -Recurse -Include *.jpg | Select-Object -First 1
+"IDesktopWallpaper.SetWallpaper($($img.FullName)): $([Wallpaper]::Set($img.FullName))"
+Start-Sleep 5
+State 'wallpaper'
+
 $diagnose = "$installed\FolderWindows\diagnose.ps1"
 if (Test-Path $diagnose) {
     Stop-Process -Id $listener.Id -Force
