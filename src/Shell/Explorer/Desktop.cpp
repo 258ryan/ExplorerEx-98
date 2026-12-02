@@ -12,29 +12,7 @@
 
 #define DESKTOP_CLASS   L"Progman"
 #define DESKTOP_TITLE   L"Program Manager"
-#define WMP_HOOKICONS   (WM_APP + 1)
 
-// The view and its icon list draw transparently, over whatever is behind them.
-// Nothing behind them repaints when an icon moves, so each paints the wallpaper
-// itself when its background is erased; otherwise moved icons leave their old
-// pictures on the desktop.
-static LRESULT CALLBACK WallpaperBehindProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR)
-{
-    switch (uMsg)
-    {
-    case WM_ERASEBKGND:
-        PaintDesktop(reinterpret_cast<HDC>(wParam));
-        return 1;
-    case WM_PRINTCLIENT:
-        if (lParam & PRF_ERASEBKGND)
-            PaintDesktop(reinterpret_cast<HDC>(wParam));
-        break;
-    case WM_NCDESTROY:
-        RemoveWindowSubclass(hwnd, WallpaperBehindProc, id);
-        break;
-    }
-    return DefSubclassProc(hwnd, uMsg, wParam, lParam);
-}
 
 class CDesktop : public IShellBrowser, public IServiceProvider
 {
@@ -82,7 +60,6 @@ private:
     HRESULT _CreateView();
     void _PlaceWindow();
     void _Raise(HWND hwndTray, LPARAM lParam);
-    void _HookIcons();
 
     LONG _cRef;
     HWND _hwnd;
@@ -159,21 +136,10 @@ HRESULT CDesktop::_CreateView()
     if (SUCCEEDED(hr))
     {
         _psv->UIActivate(SVUIA_ACTIVATE_NOFOCUS);
-        _HookIcons();
-        PostMessage(_hwnd, WMP_HOOKICONS, 0, 0);    // and again once the view has settled
     }
     return hr;
 }
 
-void CDesktop::_HookIcons()
-{
-    if (!_hwndView)
-        return;
-    SetWindowSubclass(_hwndView, WallpaperBehindProc, 1, 0);
-    for (HWND hwnd = FindWindowExW(_hwndView, NULL, NULL, NULL); hwnd; hwnd = FindWindowExW(_hwndView, hwnd, NULL, NULL))
-        SetWindowSubclass(hwnd, WallpaperBehindProc, 1, 0);
-    RedrawWindow(_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-}
 
 void CDesktop::_PlaceWindow()
 {
@@ -284,11 +250,6 @@ LRESULT CDesktop::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case DTM_UPDATENOW:
         if (_psv)
             _psv->Refresh();
-        _HookIcons();
-        return 0;
-
-    case WMP_HOOKICONS:
-        _HookIcons();
         return 0;
 
     case DTM_STARTWAIT:
