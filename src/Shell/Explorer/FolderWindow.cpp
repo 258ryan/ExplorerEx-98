@@ -9,6 +9,10 @@
 // so the view adds its own File, Edit and View commands.
 
 #define FOLDER_CLASS        L"CabinetWClass"
+#define FOLDER_KEY          L"Software\\ExplorerEx\\FolderWindow"
+#define CX_SPLITTER         4
+#define CX_TREE_DEFAULT     200
+#define CX_TREE_MIN         60
 
 // The frame's own commands, in the browser's range (the view's is below 0x8000)
 #define IDC_REBAR           (FCIDM_BROWSERFIRST + 0x100)
@@ -35,7 +39,7 @@
 
 enum NAVIGATE { NAV_NEW, NAV_BACK, NAV_FORWARD };
 
-class CFolderWindow : public IShellBrowser, public IServiceProvider
+class CFolderWindow : public IShellBrowser, public IServiceProvider, public INameSpaceTreeControlEvents
 {
 public:
     CFolderWindow();
@@ -70,6 +74,26 @@ public:
     // *** IServiceProvider ***
     STDMETHODIMP QueryService(REFGUID guidService, REFIID riid, void** ppv);
 
+    // *** INameSpaceTreeControlEvents: the Folders pane ***
+    STDMETHODIMP OnItemClick(IShellItem*, NSTCEHITTEST, NSTCECLICKTYPE) { return S_FALSE; }
+    STDMETHODIMP OnPropertyItemCommit(IShellItem*) { return S_FALSE; }
+    STDMETHODIMP OnItemStateChanging(IShellItem*, NSTCITEMSTATE, NSTCITEMSTATE) { return S_OK; }
+    STDMETHODIMP OnItemStateChanged(IShellItem*, NSTCITEMSTATE, NSTCITEMSTATE) { return S_OK; }
+    STDMETHODIMP OnSelectionChanged(IShellItemArray* psiaSelection);
+    STDMETHODIMP OnKeyboardInput(UINT, WPARAM, LPARAM) { return S_FALSE; }
+    STDMETHODIMP OnBeforeExpand(IShellItem*) { return S_OK; }
+    STDMETHODIMP OnAfterExpand(IShellItem*) { return S_OK; }
+    STDMETHODIMP OnBeginLabelEdit(IShellItem*) { return S_OK; }
+    STDMETHODIMP OnEndLabelEdit(IShellItem*) { return S_OK; }
+    STDMETHODIMP OnGetToolTip(IShellItem*, LPWSTR, int) { return E_NOTIMPL; }
+    STDMETHODIMP OnBeforeItemDelete(IShellItem*) { return E_NOTIMPL; }
+    STDMETHODIMP OnItemAdded(IShellItem*, BOOL) { return E_NOTIMPL; }
+    STDMETHODIMP OnItemDeleted(IShellItem*, BOOL) { return E_NOTIMPL; }
+    STDMETHODIMP OnBeforeContextMenu(IShellItem*, REFIID, void** ppv) { *ppv = NULL; return E_NOTIMPL; }
+    STDMETHODIMP OnAfterContextMenu(IShellItem*, IContextMenu*, REFIID, void** ppv) { *ppv = NULL; return E_NOTIMPL; }
+    STDMETHODIMP OnBeforeStateImageChange(IShellItem*) { return S_OK; }
+    STDMETHODIMP OnGetDefaultIconIndex(IShellItem*, int*, int*) { return E_NOTIMPL; }
+
 private:
     ~CFolderWindow();
 
@@ -91,6 +115,11 @@ private:
     void _OnCommand(UINT id, WPARAM wParam, LPARAM lParam);
     void _OnInitMenuPopup(HMENU hmenu);
     BOOL _FocusInAddress();
+    void _CreateTree();
+    void _DestroyTree();
+    void _SyncTree();
+    void _LoadPlacement();
+    void _SavePlacement();
 
     LONG _cRef;
     HWND _hwnd;
@@ -107,12 +136,19 @@ private:
     std::vector<PIDLIST_ABSOLUTE> _history;
     size_t _iHistory;
     BOOL _fExplore;
+    INameSpaceTreeControl* _pnstc;  // the Folders pane, in Explore mode
+    HWND _hwndTree;
+    DWORD _dwTreeCookie;
+    int _cxTree;
+    BOOL _fSyncingTree;             // the tree is being moved to the folder shown
+    BOOL _fDragSplitter;
 };
 
 CFolderWindow::CFolderWindow() :
     _cRef(1), _hwnd(NULL), _hwndRebar(NULL), _hwndToolbar(NULL), _hwndAddress(NULL), _hwndStatus(NULL),
     _hwndView(NULL), _psv(NULL), _hmenuFrame(NULL), _hiconSmall(NULL), _hiconLarge(NULL), _pidl(NULL),
-    _iHistory(0), _fExplore(FALSE)
+    _iHistory(0), _fExplore(FALSE), _pnstc(NULL), _hwndTree(NULL), _dwTreeCookie(0),
+    _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE)
 {
 }
 
@@ -159,6 +195,9 @@ BOOL CFolderWindow::Create(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
     }
 
     _CreateBars();
+    _LoadPlacement();
+    if (_fExplore)
+        _CreateTree();
     if (FAILED(_Navigate(pidl, NAV_NEW)))
     {
         DestroyWindow(_hwnd);
@@ -322,6 +361,9 @@ void CFolderWindow::_Layout()
     if (!_hwnd)
         return;
     RECT rc = _ViewRect();
+    if (_hwndTree)
+        SetWindowPos(_hwndTree, NULL, 0, rc.top, rc.left - CX_SPLITTER, rc.bottom - rc.top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
     if (_hwndView)
         SetWindowPos(_hwndView, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
             SWP_NOZORDER | SWP_NOACTIVATE);
@@ -347,6 +389,14 @@ RECT CFolderWindow::_ViewRect()
     }
     if (rc.bottom < rc.top)
         rc.bottom = rc.top;
+    if (_hwndTree)
+    {
+        int cxMax = rc.right - CX_TREE_MIN - CX_SPLITTER;
+        int cx = max(CX_TREE_MIN, min(_cxTree, cxMax));
+        rc.left = max(0, cx) + CX_SPLITTER;
+        if (rc.right < rc.left)
+            rc.right = rc.left;
+    }
     return rc;
 }
 
@@ -457,6 +507,7 @@ HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
     }
 
     _UpdateFrame();
+    _SyncTree();
     return S_OK;
 }
 
@@ -622,7 +673,122 @@ BOOL CFolderWindow::PreTranslate(MSG* pmsg)
             return TRUE;
         }
     }
+    HWND hwndFocus = GetFocus();
+    if (_hwndTree && hwndFocus && (hwndFocus == _hwndTree || IsChild(_hwndTree, hwndFocus)))
+        return FALSE;   // the Folders pane keeps its own keys
     return _psv && _psv->TranslateAccelerator(pmsg) == S_OK;
+}
+
+// *** the Folders pane: Windows' namespace tree control ***
+
+void CFolderWindow::_CreateTree()
+{
+    if (FAILED(CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&_pnstc))))
+        return;
+    RECT rc = { 0, 0, _cxTree, 100 };
+    IShellItem* psiDesktop = NULL;
+    IOleWindow* pow = NULL;
+    if (SUCCEEDED(_pnstc->Initialize(_hwnd, &rc, NSTCS_HASEXPANDOS | NSTCS_HASLINES | NSTCS_SHOWSELECTIONALWAYS |
+            NSTCS_BORDER | NSTCS_HORIZONTALSCROLL)) &&
+        SUCCEEDED(SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARGS(&psiDesktop))) &&
+        SUCCEEDED(_pnstc->AppendRoot(psiDesktop, SHCONTF_FOLDERS, NSTCRS_EXPANDED, NULL)) &&
+        SUCCEEDED(_pnstc->TreeAdvise(static_cast<INameSpaceTreeControlEvents*>(this), &_dwTreeCookie)) &&
+        SUCCEEDED(_pnstc->QueryInterface(IID_PPV_ARGS(&pow))) &&
+        SUCCEEDED(pow->GetWindow(&_hwndTree)))
+    {
+        ShowWindow(_hwndTree, SW_SHOW);
+    }
+    else
+    {
+        _DestroyTree();
+    }
+    if (pow)
+        pow->Release();
+    if (psiDesktop)
+        psiDesktop->Release();
+}
+
+void CFolderWindow::_DestroyTree()
+{
+    if (_pnstc)
+    {
+        if (_dwTreeCookie)
+            _pnstc->TreeUnadvise(_dwTreeCookie);
+        _pnstc->Release();
+    }
+    _pnstc = NULL;
+    _dwTreeCookie = 0;
+    _hwndTree = NULL;
+}
+
+// The pane shows the folder the window shows.
+void CFolderWindow::_SyncTree()
+{
+    if (!_pnstc || !_pidl)
+        return;
+    IShellItem* psi;
+    if (SUCCEEDED(SHCreateItemFromIDList(_pidl, IID_PPV_ARGS(&psi))))
+    {
+        _fSyncingTree = TRUE;
+        _pnstc->SetItemState(psi, NSTCIS_SELECTED, NSTCIS_SELECTED);
+        _pnstc->EnsureItemVisible(psi);
+        _fSyncingTree = FALSE;
+        psi->Release();
+    }
+}
+
+// A folder picked in the pane opens on the right.
+HRESULT CFolderWindow::OnSelectionChanged(IShellItemArray* psiaSelection)
+{
+    if (_fSyncingTree || !psiaSelection)
+        return S_OK;
+    IShellItem* psi;
+    if (SUCCEEDED(psiaSelection->GetItemAt(0, &psi)))
+    {
+        PIDLIST_ABSOLUTE pidl;
+        if (SUCCEEDED(SHGetIDListFromObject(psi, &pidl)))
+        {
+            if (!_pidl || !ILIsEqual(pidl, _pidl))
+                _Navigate(pidl, NAV_NEW);
+            ILFree(pidl);
+        }
+        psi->Release();
+    }
+    return S_OK;
+}
+
+// *** where the window was ***
+
+void CFolderWindow::_LoadPlacement()
+{
+    WINDOWPLACEMENT wp = { sizeof(wp) };
+    DWORD cb = sizeof(wp), dwType = 0;
+    if (SHGetValueW(HKEY_CURRENT_USER, FOLDER_KEY, L"Placement", &dwType, &wp, &cb) == ERROR_SUCCESS &&
+        dwType == REG_BINARY && cb == sizeof(wp) && wp.length == sizeof(wp))
+    {
+        // a little down and right of the last one, as windows cascade
+        int cy = GetSystemMetrics(SM_CYCAPTION);
+        OffsetRect(&wp.rcNormalPosition, cy, cy);
+        wp.showCmd = SW_HIDE;
+        wp.flags = 0;
+        SetWindowPlacement(_hwnd, &wp);
+    }
+    DWORD cx = 0;
+    cb = sizeof(cx);
+    if (SHGetValueW(HKEY_CURRENT_USER, FOLDER_KEY, L"TreeWidth", NULL, &cx, &cb) == ERROR_SUCCESS && cx >= CX_TREE_MIN)
+        _cxTree = (int)cx;
+}
+
+void CFolderWindow::_SavePlacement()
+{
+    WINDOWPLACEMENT wp = { sizeof(wp) };
+    if (GetWindowPlacement(_hwnd, &wp))
+        SHSetValueW(HKEY_CURRENT_USER, FOLDER_KEY, L"Placement", REG_BINARY, &wp, sizeof(wp));
+    if (_hwndTree)
+    {
+        DWORD cx = (DWORD)_cxTree;
+        SHSetValueW(HKEY_CURRENT_USER, FOLDER_KEY, L"TreeWidth", REG_DWORD, &cx, sizeof(cx));
+    }
 }
 
 // *** the window ***
@@ -693,6 +859,56 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
             SetFocus(_hwndView);
         return 0;
 
+    // the bar between the Folders pane and the folder: drag to size the pane
+    case WM_SETCURSOR:
+        if (_hwndTree && (HWND)wParam == _hwnd && LOWORD(lParam) == HTCLIENT)
+        {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(_hwnd, &pt);
+            RECT rc = _ViewRect();
+            if (pt.x >= rc.left - CX_SPLITTER && pt.x < rc.left && pt.y >= rc.top && pt.y < rc.bottom)
+            {
+                SetCursor(LoadCursor(NULL, IDC_SIZEWE));
+                return TRUE;
+            }
+        }
+        break;
+
+    case WM_LBUTTONDOWN:
+        if (_hwndTree)
+        {
+            RECT rc = _ViewRect();
+            int x = GET_X_LPARAM(lParam);
+            if (x >= rc.left - CX_SPLITTER && x < rc.left)
+            {
+                _fDragSplitter = TRUE;
+                SetCapture(_hwnd);
+                return 0;
+            }
+        }
+        break;
+
+    case WM_MOUSEMOVE:
+        if (_fDragSplitter)
+        {
+            _cxTree = max(CX_TREE_MIN, (int)GET_X_LPARAM(lParam));
+            _Layout();
+            return 0;
+        }
+        break;
+
+    case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED:
+        if (_fDragSplitter)
+        {
+            _fDragSplitter = FALSE;
+            if (uMsg == WM_LBUTTONUP)
+                ReleaseCapture();
+            return 0;
+        }
+        break;
+
     case WM_COMMAND:
         if (lParam && (HWND)lParam == _hwndAddress)
             return 0;   // the address bar's own notices
@@ -739,6 +955,8 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_DESTROY:
+        _SavePlacement();
+        _DestroyTree();
         if (_psv)
         {
             _psv->UIActivate(SVUIA_DEACTIVATE);
@@ -771,6 +989,7 @@ HRESULT CFolderWindow::QueryInterface(REFIID riid, void** ppv)
         QITABENT(CFolderWindow, IShellBrowser),
         QITABENTMULTI(CFolderWindow, IOleWindow, IShellBrowser),
         QITABENT(CFolderWindow, IServiceProvider),
+        QITABENT(CFolderWindow, INameSpaceTreeControlEvents),
         { 0 },
     };
     return QISearch(this, qit, riid, ppv);
