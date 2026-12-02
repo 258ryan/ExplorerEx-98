@@ -1,0 +1,490 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="Resource Files">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+    <Filter Include="Header Files\ATL">
+      <UniqueIdentifier>{263cc518-0f76-4592-89d5-fdb0a4e6d9a0}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\Inc\CoCreateInstanceHook.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\COWSite.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\CriticalSection.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\CWndProc.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\dbg.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\debug.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\DesktopP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\DPA.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\IEGuidP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\NtPerf.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\NtWmi.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\Path.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\Port32.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\Shell32Util.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\ShDGuid.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\ShGuidP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\ShUndoc.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\StartIds.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\TrayP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\UEMApp.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\UEMEvt.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\w4warn.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\Winter.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WinUserP.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\wmiumkm.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="immersive\ImmersiveDefs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="immersive\ImmersiveInit.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="immersive\Touchpad.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PatternHelper.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="pch.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\QSort.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\RunTask.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\SHFusion.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlapp.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlcrack.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlctrls.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlctrlw.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlctrlx.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlddx.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atldlgs.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlfind.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlframe.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlgdi.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlmisc.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlprint.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlres.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlscrl.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlsplit.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="atlstuff.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="BandSite.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="cabinet.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CfgStart.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="dlg.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Help.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MFUList.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Mixer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="rcids.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SSOMgr.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="StartMnu.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TaskBand.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TaskBar.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Tray.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TrayClok.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TrayCmn.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TrayItem.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TrayIconLegacy.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TrayNot.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="TrayReg.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Util.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atltheme.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atluser.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Inc\WTL\atlwinx.h">
+      <Filter>Header Files\ATL</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Explorer.rcv">
+      <Filter>Resource Files</Filter>
+    </None>
+    <None Include="..\Inc\InterfacesP.inc">
+      <Filter>Resource Files</Filter>
+    </None>
+    <None Include="TrayProp.rc">
+      <Filter>Resource Files</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="dlg.rc">
+      <Filter>Resource Files</Filter>
+    </ResourceCompile>
+    <ResourceCompile Include="Explorer.rc">
+      <Filter>Resource Files</Filter>
+    </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="resources\clasicsm.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\desktop.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\docs.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\folderop.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\inetmail.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\inetweb.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\logoffbuttons.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\logoffbuttonshot.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\mycomold.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\mycomp.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\vobase.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\ntvomenu.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\votray.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\vowindow.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\vonoclok.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\old_error.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\old_info.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\old_printer.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\old_printerr.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\old_warning.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\overflow.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\smwmail.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\start.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\start.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\start2k.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\start16.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\start16mask.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\startclassic.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\stmupro.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\traych.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\traycho.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\traycv.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\traycvo.bmp">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\treeup.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="resources\underflow.ico">
+      <Filter>Resource Files</Filter>
+    </Image>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="BandSite.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassFac.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="CfgStart.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\CoCreateInstanceHook.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\COWSite.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\CWndProc.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\debug.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\DesktopP.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\DllLoad.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\IEGuidP.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\Path.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\RunTask.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\Shell32Util.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\ShUndoc.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\UEMApp.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="immersive\ImmersiveInit.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="immersive\Touchpad.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="InitCab.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="libx.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Mixer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="pch.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Inc\SHFusion.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SSOMgr.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="StartMnu.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TaskBand.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TaskBandOrder.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TaskBandDrag.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TaskBar.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Tray.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayClok.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayCmn.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayItem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayIconLegacy.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayIconResource.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayNot.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayProp.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="TrayReg.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Util.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="WindowsShell.manifest">
+      <Filter>Resource Files</Filter>
+    </Manifest>
+  </ItemGroup>
+  <ItemGroup>
+    <Xml Include="muiconfig.xml">
+      <Filter>Resource Files</Filter>
+    </Xml>
+  </ItemGroup>
+</Project>

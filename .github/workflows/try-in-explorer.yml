@@ -1,0 +1,101 @@
+name: Try in Explorer
+
+# Installs the installer into a real Explorer on a throwaway build machine and
+# records what happens there. The Build workflow runs it on its own installer;
+# run by hand, it takes the latest successful one.
+on:
+  workflow_call:
+    inputs:
+      this-run:
+        type: boolean
+        default: false
+      quick:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      quick:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  try:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ilammy/msvc-dev-cmd@v1.13.0
+      with:
+        arch: amd64
+    - name: Take this run's installer
+      if: inputs.this-run
+      uses: actions/download-artifact@v4
+      with:
+        pattern: ExplorerEx-Setup-*
+        merge-multiple: true
+        path: setup
+    - name: Fetch the latest installer
+      if: ${{ !inputs.this-run }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build-dll.yml --branch desktop-port-take-all-folders \
+                --status success --json databaseId -q '.[0].databaseId')
+        echo "installer from run $run"
+        gh run download -R "$GITHUB_REPOSITORY" "$run" -p 'ExplorerEx-Setup-*' -D setupdl
+        mkdir setup && cp setupdl/*/ExplorerEx-Setup.exe setup/
+    - name: Build the log listener and stand-in Windows 98 files
+      shell: cmd
+      run: |
+        cl /nologo /W3 /EHsc /O2 /MT /DUNICODE /D_UNICODE tools\rosprobe\debuglog.cpp /Fe:debuglog.exe || exit /b 1
+        python tools\rosprobe\fake98\make.py fake98 || exit /b 1
+        mkdir setup\Win98Res
+        pushd fake98
+        rc /nologo /fo browseui.res browseui.rc || exit /b 1
+        rc /nologo /fo browselc.res browselc.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\BROWSEUI.DLL browseui.res || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\BROWSELC.DLL browselc.res || exit /b 1
+        rc /nologo /fo shell32.res shell32.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\SHELL32.DLL shell32.res || exit /b 1
+        rc /nologo /fo shd401lc.res shd401lc.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\SHD401LC.DLL shd401lc.res || exit /b 1
+        rc /nologo /fo shdoc401.res shdoc401.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\SHDOC401.DLL shdoc401.res || exit /b 1
+        midl /nologo /tlb webvw.tlb webvw.idl || exit /b 1
+        rc /nologo /fo webvw.res webvw.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\WEBVW.DLL webvw.res || exit /b 1
+        rc /nologo /fo deskcpl.res deskcpl.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\DESK.CPL deskcpl.res || exit /b 1
+        rc /nologo /fo plustab.res plustab.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\PLUSTAB.DLL plustab.res || exit /b 1
+        copy shell2.inf ..\setup\Win98Res\SHELL2.INF || exit /b 1
+        rc /nologo /fo wab32res.res wab32res.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\WAB32RES.DLL wab32res.res || exit /b 1
+        rc /nologo /fo explorer.res explorer.rc || exit /b 1
+        link /nologo /dll /noentry /machine:x64 /out:..\setup\Win98Res\EXPLORER.EXE explorer.res || exit /b 1
+        xcopy /e /i /q Web ..\setup\Win98Res\Web || exit /b 1
+        popd
+    - name: Fetch ExplorerFrame.dll's function names
+      if: inputs.this-run
+      uses: actions/download-artifact@v4
+      with:
+        name: win98-explorerframe
+        path: names
+    - name: Install into this machine's Explorer and watch
+      shell: pwsh
+      timeout-minutes: 12
+      run: |
+        $quick = '${{ inputs.quick }}' -eq 'true'
+        tools\rosprobe\try-in-explorer.ps1 -Work "$PWD" -Quick:$quick 2>&1 | Tee-Object try.txt
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: try-in-explorer
+        path: |
+          log/
+          try.txt

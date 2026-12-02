@@ -1,0 +1,68 @@
+diff --git a/dll/win32/browseui/browseui.spec b/dll/win32/browseui/browseui.spec
+index 35072c9..d784748 100644
+--- a/dll/win32/browseui/browseui.spec
++++ b/dll/win32/browseui/browseui.spec
+@@ -7,6 +7,7 @@
+ 107 stdcall -noname SHExplorerParseCmdLine(ptr)
+ @ stdcall Win98StartFolderHost()
+ @ stdcall Win98OpenFolder(wstr long)
++@ stdcall Win98TakeFolder(ptr long)
+ @ stdcall -private DllGetClassObject(ptr ptr ptr)
+ @ stdcall -private DllGetVersion(ptr)
+ @ stdcall -private DllInstall(long wstr)
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index 28b4b43..8c86112 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -421,6 +421,51 @@ extern "C" HRESULT WINAPI Win98StartFolderHost()
+     return S_OK;
+ }
+ 
++/*
++ * Which of the folders Windows is about to show itself belong in these windows:
++ * those of the file system, and the folders Windows 98 had. Windows' own later
++ * pages (Control Panel categories, search results and the like) stay with Windows.
++ */
++static BOOL IsWindows98Folder(LPCITEMIDLIST pidl)
++{
++    CComPtr<IShellFolder> parent;
++    LPCITEMIDLIST child = NULL;
++    if (SUCCEEDED(SHBindToParent(pidl, IID_PPV_ARG(IShellFolder, &parent), &child)) && child && child->mkid.cb)
++    {
++        SFGAOF attributes = SFGAO_FOLDER | SFGAO_FILESYSTEM;
++        if (SUCCEEDED(parent->GetAttributesOf(1, &child, &attributes)) &&
++            (attributes & (SFGAO_FOLDER | SFGAO_FILESYSTEM)) == (SFGAO_FOLDER | SFGAO_FILESYSTEM))
++            return TRUE;
++    }
++    static const int known[] =
++        { CSIDL_DESKTOP, CSIDL_DRIVES, CSIDL_CONTROLS, CSIDL_PRINTERS, CSIDL_BITBUCKET, CSIDL_NETWORK };
++    for (int i = 0; i < (int)_countof(known); ++i)
++    {
++        CComHeapPtr<ITEMIDLIST> folder;
++        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, known[i], &folder)) && ILIsEqual(pidl, folder))
++            return TRUE;
++    }
++    return FALSE;
++}
++
++/*
++ * ExplorerEx calls this from its hook in ExplorerFrame, on the thread Windows
++ * made for a folder window of its own. S_OK: the folder opens here instead.
++ */
++extern "C" HRESULT WINAPI Win98TakeFolder(LPCITEMIDLIST pidl, BOOL explore)
++{
++    if (!hosted || !pidl || !IsWindows98Folder(pidl))
++        return S_FALSE;
++    LPITEMIDLIST copy = ILClone(pidl);
++    if (!copy)
++        return E_OUTOFMEMORY;
++    OutputDebugStringW(L"browseui: taking a folder window from Windows\n");
++    ULONG_PTR context = Win98EnterContext();
++    OpenFolderWindow(copy, explore, SW_SHOWNORMAL);
++    Win98LeaveContext(context);
++    return S_OK;
++}
++
+ extern "C" HRESULT WINAPI Win98OpenFolder(LPCWSTR path, BOOL explore)
+ {
+     if (!path)

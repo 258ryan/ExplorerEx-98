@@ -1,0 +1,64 @@
+diff --git a/dll/win32/browseui/desktopipc.cpp b/dll/win32/browseui/desktopipc.cpp
+index f0947cd..f344cbd 100644
+--- a/dll/win32/browseui/desktopipc.cpp
++++ b/dll/win32/browseui/desktopipc.cpp
+@@ -385,6 +385,13 @@ static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
+     }
+ 
+     hResult = psb->BrowseObject(parameters->directoryPIDL, wFlags);
++    if (Win98Mode() && frame)
++    {
++        if (!::IsWindowVisible(frame))
++            ::ShowWindow(frame, SW_SHOWNORMAL);
++        ::UpdateWindow(frame);
++        ::SetForegroundWindow(frame);
++    }
+     if (FAILED_UNEXPECTEDLY(hResult))
+         return hResult;
+ 
+diff --git a/dll/win32/browseui/shellbrowser.cpp b/dll/win32/browseui/shellbrowser.cpp
+index 83209db..98c1bd0 100644
+--- a/dll/win32/browseui/shellbrowser.cpp
++++ b/dll/win32/browseui/shellbrowser.cpp
+@@ -856,8 +856,13 @@ HRESULT CShellBrowser::Initialize()
+                                    0, 0, 500, 20, m_hWnd, (HMENU)IDC_STATUSBAR,
+                                    _AtlBaseModule.GetModuleInstance(), 0);
+ 
+-    ShowWindow(SW_SHOWNORMAL);
+-    UpdateWindow();
++    /* In the Windows 98 look the window is shown once it has its folder and its
++       classic style: shown now, it would first appear as a Windows 10 window. */
++    if (!Win98Mode())
++    {
++        ShowWindow(SW_SHOWNORMAL);
++        UpdateWindow();
++    }
+ 
+     return S_OK;
+ }
+@@ -2324,7 +2329,11 @@ HRESULT STDMETHODCALLTYPE CShellBrowser::Exec(const GUID *pguidCmdGroup, DWORD n
+         switch (nCmdID)
+         {
+             case 0x7063:
+-                return DoFolderOptions();
++            {
++                BOOL handled = TRUE;
++                OnFolderOptions(0, IDM_TOOLS_FOLDEROPTIONS, NULL, handled);
++                return S_OK;
++            }
+         }
+     }
+     else if (IsEqualIID(*pguidCmdGroup, CGID_DefView))
+@@ -4131,9 +4140,9 @@ LRESULT CShellBrowser::OnClose(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &b
+ LRESULT CShellBrowser::OnFolderOptions(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled)
+ {
+     C_ASSERT(FCIDM_SHBROWSER_OPTIONS == IDM_TOOLS_FOLDEROPTIONS && FCIDM_SHBROWSER_OPTIONS == 0xA123);
+-    HRESULT hResult = DoFolderOptions();
+-    // The ReactOS property page does not exist on Windows: show Windows' own dialog.
+-    if (FAILED(hResult))
++    /* On Windows the property sheet ReactOS builds ends up without pages and shows
++       nothing, so Windows' own dialog is opened until 98's is rebuilt. */
++    if (Win98Mode() || FAILED(DoFolderOptions()))
+         ShellExecuteW(m_hWnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+     return 0;
+ }

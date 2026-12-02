@@ -1,0 +1,89 @@
+# This workflow uses actions that are not certified by GitHub.
+# They are provided by a third-party and are governed by
+# separate terms of service, privacy policy, and support
+# documentation.
+
+# One run per push: the ExplorerEx libraries and ExplorerFrame.dll, then the
+# installer, then a trial of that installer in a real Explorer.
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: Short trial in Explorer, for repeated tries
+        type: boolean
+        default: false
+  push:
+    branches: [ "desktop-port-take-all-folders" ]
+    paths-ignore: [ "**.md", "tools/make-installer.sh" ]
+  pull_request:
+    branches: [ "desktop-port-take-all-folders" ]
+
+env:
+  # Path to the solution file relative to the root of the project.
+  SOLUTION_FILE_PATH: .
+
+  # Configuration type to build.
+  # You can convert this to a build matrix if you need coverage of multiple configuration types.
+  # https://docs.github.com/actions/learn-github-actions/managing-complex-workflows#using-a-build-matrix
+  BUILD_CONFIGURATION: ReleaseDLL
+
+permissions:
+  contents: read
+
+# A newer push replaces the run still going for an older one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-releasedll:
+    runs-on: windows-2022
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: 'true'
+    - uses: ilammy/msvc-dev-cmd@v1.13.0
+      with:
+        arch: amd64
+    - uses: NuGet/setup-nuget@v2
+      with:
+        nuget-version: '6.12.1'
+    - name: Restore pinned native loader dependency
+      run: nuget restore src\Shell\Loader\packages.config -PackagesDirectory packages -Source https://api.nuget.org/v3/index.json -NonInteractive
+    - name: Compile ExplorerEx DLLs and standalone loader
+      run: | 
+        msbuild explorer.sln /p:Configuration=ReleaseDLL /p:Platform=x64
+    - name: Set short git commit SHA
+      id: vars
+      shell: bash
+      run: |
+        calculatedSha=$(git rev-parse --short ${{ github.sha }})
+        echo "COMMIT_SHORT_SHA=$calculatedSha" >> $GITHUB_ENV
+    - name: Upload dll
+      uses: actions/upload-artifact@v4.4.0
+      with:
+        name: ExplorerEx-${{ env.COMMIT_SHORT_SHA }}
+        path: |
+          .\build\bin\ReleaseDLL\x64\
+
+  # ExplorerFrame.dll: the Windows 98 shell (ReactOS based), which the installer
+  # puts in System32 in the place of Windows' own.
+  explorerframe:
+    uses: ./.github/workflows/rosprobe.yml
+
+  # Separate workflow, runs only after the jobs above have uploaded their artifacts.
+  installer:
+    needs: [ build-releasedll, explorerframe ]
+    uses: ./.github/workflows/build-installer.yml
+
+  try-in-explorer:
+    needs: installer
+    uses: ./.github/workflows/try-in-explorer.yml
+    with:
+      this-run: true
+      quick: ${{ inputs.quick == true }}
+    permissions:
+      contents: read
+      actions: read

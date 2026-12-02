@@ -1,0 +1,60 @@
+diff --git a/dll/win32/browseui/win98shell.cpp b/dll/win32/browseui/win98shell.cpp
+index 1fa51bc..fcde276 100644
+--- a/dll/win32/browseui/win98shell.cpp
++++ b/dll/win32/browseui/win98shell.cpp
+@@ -568,6 +568,22 @@ void CWin98Window::InvokeVerb(UINT item, LPCSTR verb)
+     IUnknown_SetSite(commands, NULL);
+ }
+ 
++/* Properties with nothing selected: those of the folder shown. Asking the view's
++   background menu for them does nothing on Windows. */
++void CWin98Window::FolderProperties()
++{
++    if (!fPidl)
++        return;
++    SHELLEXECUTEINFOW show = { sizeof(show) };
++    show.fMask = SEE_MASK_INVOKEIDLIST;
++    show.hwnd = fFrame;
++    show.lpVerb = L"properties";
++    show.lpIDList = fPidl;
++    show.nShow = SW_SHOWNORMAL;
++    if (!ShellExecuteExW(&show))
++        OutputDebugStringW(L"browseui: the folder's properties could not be shown\n");
++}
++
+ BOOL CWin98Window::Command(UINT id)
+ {
+     if (!Win98Mode() || !fView)
+@@ -641,7 +657,10 @@ BOOL CWin98Window::Command(UINT id)
+                 view->DoRename();
+             return TRUE;
+         case CMD98_PROPERTIES:
+-            InvokeVerb(SelectedCount() ? SVGIO_SELECTION : SVGIO_BACKGROUND, "properties");
++            if (SelectedCount())
++                InvokeVerb(SVGIO_SELECTION, "properties");
++            else
++                FolderProperties();
+             return TRUE;
+         case CMD98_CUT:
+             InvokeVerb(SVGIO_SELECTION, "cut");
+@@ -874,7 +893,7 @@ void CWin98Window::BackgroundMenu(POINT point)
+             ShellExecuteW(fFrame, NULL, L"rundll32.exe", L"shell32.dll,Control_RunDLL desk.cpl", NULL,
+                           SW_SHOWNORMAL);
+         else if (chosen == CMD98_PROPERTIES)
+-            InvokeVerb(SVGIO_BACKGROUND, "properties");
++            FolderProperties();
+         else if (chosen == 0x7103) /* Refresh in menu 215 */
+             fView->Refresh();
+         else if (chosen == CMD98_UNDO)
+diff --git a/dll/win32/browseui/win98shell.h b/dll/win32/browseui/win98shell.h
+index 9f9dc81..f968161 100644
+--- a/dll/win32/browseui/win98shell.h
++++ b/dll/win32/browseui/win98shell.h
+@@ -74,6 +74,7 @@ private:
+     int SelectedCount();
+     HRESULT FolderView(IFolderView2 **view);
+     void InvokeVerb(UINT item, LPCSTR verb);
++    void FolderProperties();
+ };
+ 
+ /* Gives the desktop of this thread's shell the Windows 98 right-click menus. */

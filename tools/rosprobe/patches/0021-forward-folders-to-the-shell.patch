@@ -1,0 +1,81 @@
+diff --git a/dll/win32/browseui/desktopipc.cpp b/dll/win32/browseui/desktopipc.cpp
+index 3014201..a27ec2b 100644
+--- a/dll/win32/browseui/desktopipc.cpp
++++ b/dll/win32/browseui/desktopipc.cpp
+@@ -602,6 +602,24 @@ extern "C" HRESULT WINAPI SHOpenFolderWindow(PIE_THREAD_PARAM_BLOCK parameters)
+ // (pidl, 0, -1, 1)
+ // this function should handle creating a new process if needed, but I'm leaving that out for now
+ // this function always opens a new window - it does NOT check for duplicates
++BOOL Win98ForwardFolder(LPCITEMIDLIST pidl, BOOL explore)
++{
++    HWND proxy = FindWindow(PROXY_DESKTOP_CLASS, NULL);
++    DWORD process = 0;
++    if (!proxy || !GetWindowThreadProcessId(proxy, &process) || process == GetCurrentProcessId())
++        return FALSE;
++    PIE_THREAD_PARAM_BLOCK parameters = SHCreateIETHREADPARAM(0, 0, 0, 0);
++    if (!parameters)
++        return FALSE;
++    parameters->directoryPIDL = ILClone(pidl);
++    parameters->dwFlags = explore ? SH_EXPLORER_CMDLINE_FLAG_E : 0;
++    parameters->offset8 = SW_SHOWNORMAL;
++    AllowSetForegroundWindow(process);
++    HANDLE packet = MakeSharedPacket(parameters, NULL, process);
++    SHDestroyIETHREADPARAM(parameters);
++    return packet && PostMessageW(proxy, WM_EXPLORER_OPEN_NEW_WINDOW, 0, reinterpret_cast<LPARAM>(packet));
++}
++
+ /*************************************************************************
+ * SHOpenNewFrame				[BROWSEUI.103]
+ */
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index 5efcd7b..7c4b64c 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -487,10 +487,19 @@ extern "C" HRESULT WINAPI Win98TakeFolder(LPCITEMIDLIST pidl, BOOL explore)
+     if (!pidl || !(hosted || (Win98Mode() && Win98HostElsewhere())) ||
+         !(IsWindows98Folder(pidl) || IsControlPanelCategory(pidl)))
+         return S_FALSE;
++    OutputDebugStringW(L"browseui: taking a folder window from Windows\n");
++    if (!hosted)
++    {
++        /* This further Explorer ends with its windows: the shell opens the folder. */
++        CComHeapPtr<ITEMIDLIST> icons;
++        if (IsControlPanelCategory(pidl) &&
++            SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_CONTROLS, &icons)))
++            pidl = icons;
++        return Win98ForwardFolder(pidl, explore) ? S_OK : S_FALSE;
++    }
+     LPITEMIDLIST copy = ILClone(pidl);
+     if (!copy)
+         return E_OUTOFMEMORY;
+-    OutputDebugStringW(L"browseui: taking a folder window from Windows\n");
+     ULONG_PTR context = Win98EnterContext();
+     OpenFolderWindow(copy, explore, SW_SHOWNORMAL);
+     Win98LeaveContext(context);
+diff --git a/dll/win32/browseui/win98host.h b/dll/win32/browseui/win98host.h
+index 9775367..73f4398 100644
+--- a/dll/win32/browseui/win98host.h
++++ b/dll/win32/browseui/win98host.h
+@@ -11,6 +11,8 @@ ULONG_PTR Win98EnterContext();
+ void Win98LeaveContext(ULONG_PTR context);
+ /* desktopipc.cpp: TRUE when another process, the shell, hosts the folder windows. */
+ BOOL Win98HostElsewhere();
++/* desktopipc.cpp: has the shell's process open the folder; FALSE if it cannot. */
++BOOL Win98ForwardFolder(LPCITEMIDLIST pidl, BOOL explore);
+ /* desktopipc.cpp: the window later folder requests are sent to. */
+ void Win98CreateHostWindow();
+ /* Exported: starts hosting folder windows in this process. */
+diff --git a/dll/win32/browseui/win98view/shim.cpp b/dll/win32/browseui/win98view/shim.cpp
+index 0fc6386..be30538 100644
+--- a/dll/win32/browseui/win98view/shim.cpp
++++ b/dll/win32/browseui/win98view/shim.cpp
+@@ -133,3 +133,9 @@ extern "C" BOOL WINAPI StrRetToStrNA(LPSTR text, DWORD size, LPSTRRET name, cons
+     return SUCCEEDED(StrRetToBufW(name, pidl, wide, _countof(wide))) &&
+            WideCharToMultiByte(CP_ACP, 0, wide, -1, text, size, NULL, NULL);
+ }
++
++/* The desktop's "folder options" request: Windows' dialog until 98's is rebuilt. */
++void ShowFolderOptionsDialog(UINT, INT)
++{
++    ShellExecuteW(NULL, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
++}

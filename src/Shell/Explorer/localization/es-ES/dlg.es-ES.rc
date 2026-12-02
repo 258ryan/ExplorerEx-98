@@ -1,0 +1,4 @@
+#include <winres.h>
+LANGUAGE LANG_SPANISH, SUBLANG_SPANISH_MODERN
+// The supplied Windows 2000 property pages use the original English strings.
+#include "../../TrayProp.rc"

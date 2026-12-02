@@ -1,0 +1,27 @@
+diff --git a/dll/win32/browseui/win98view/CDefView.cpp b/dll/win32/browseui/win98view/CDefView.cpp
+index 3401ea8..aef4a35 100644
+--- a/dll/win32/browseui/win98view/CDefView.cpp
++++ b/dll/win32/browseui/win98view/CDefView.cpp
+@@ -2936,6 +2936,22 @@ static BOOL ILIsParentOrSpecialParent(PCIDLIST_ABSOLUTE pidl1, PCIDLIST_ABSOLUTE
+ 
+ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+ {
++    static LONG notices = 0;
++    LONG notice = InterlockedIncrement(&notices);
++    if (notice <= 40 || !(notice % 50))
++    {
++        LONG what = 0;
++        PIDLIST_ABSOLUTE *items = NULL;
++        HANDLE lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &items, &what);
++        WCHAR path[MAX_PATH] = L"";
++        if (lock && items && items[0])
++            SHGetPathFromIDListW(items[0], path);
++        if (lock)
++            SHChangeNotification_Unlock(lock);
++        WCHAR report[MAX_PATH + 80];
++        StringCchPrintfW(report, _countof(report), L"browseui: change notice %ld, event 0x%lx %s\n", notice, what, path);
++        OutputDebugStringW(report);
++    }
+     // The change notify can come before WM_CREATE
+     if (!m_ListView)
+         return FALSE;

@@ -1,0 +1,138 @@
+diff --git a/dll/win32/browseui/toolsband.cpp b/dll/win32/browseui/toolsband.cpp
+index 7ea423c..0a813fd 100644
+--- a/dll/win32/browseui/toolsband.cpp
++++ b/dll/win32/browseui/toolsband.cpp
+@@ -256,27 +256,106 @@ TBBUTTON tbButtonsAdd[numShownButtons + numHiddenButtons] =
+     { folderOptionsImageIndex, IDM_TOOLS_FOLDEROPTIONS, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_FolderOptions },
+ };
+ 
+-// The Windows 98 folder window. Cut to Properties and the separators follow the
+-// button table in 98's shell32; Back, Forward, Up and Views come with them as on a
+-// real 98 window. Picture numbers index the 98 browseui strips 276 and 277.
++// The Windows 98 folder window, as 98 builds it. Back, Forward, Up and the first
++// separator are what browseui's standard toolbar table leaves visible in a folder
++// window; Cut to Properties are shell32's table, followed by Views. For separators
++// the first number is the width: 6 in browseui's table, the default 8 in shell32's.
++// Other first numbers index the 98 browseui strips 276 and 277.
+ static const TBBUTTON tbButtons98[] =
+ {
+-    { backImageIndex, IDM_GOTO_BACK, TBSTATE_ENABLED, BTNS_DROPDOWN | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Back },
+-    { forwardImageIndex, IDM_GOTO_FORWARD, TBSTATE_ENABLED, BTNS_DROPDOWN | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Forward },
+-    { upImageIndex, IDM_GOTO_UPONELEVEL, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Up },
+-    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
+-    { cutImageIndex, gCutCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Cut },
+-    { copyImageIndex, gCopyCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Copy },
+-    { pasteImageIndex, gPasteCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Paste },
+-    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
+-    { undoImageIndex, gUndoCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Undo },
+-    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
+-    { deleteImageIndex, gDeleteCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Delete },
+-    { propertiesImageIndex, gPropertiesCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Properties },
++    { backImageIndex, IDM_GOTO_BACK, TBSTATE_ENABLED, BTNS_DROPDOWN | BTNS_SHOWTEXT, { 0 }, 0, BtnIdx_Back },
++    { forwardImageIndex, IDM_GOTO_FORWARD, TBSTATE_ENABLED, BTNS_DROPDOWN, { 0 }, 0, BtnIdx_Forward },
++    { upImageIndex, IDM_GOTO_UPONELEVEL, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Up },
+     { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
+-    { 37, gViewsCommandID, TBSTATE_ENABLED, BTNS_WHOLEDROPDOWN | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Views },
++    { cutImageIndex, gCutCommandID, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Cut },
++    { copyImageIndex, gCopyCommandID, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Copy },
++    { pasteImageIndex, gPasteCommandID, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Paste },
++    { 8, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { undoImageIndex, gUndoCommandID, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Undo },
++    { 8, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { deleteImageIndex, gDeleteCommandID, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Delete },
++    { propertiesImageIndex, gPropertiesCommandID, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_Properties },
++    { 8, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { 37, gViewsCommandID, TBSTATE_ENABLED, BTNS_WHOLEDROPDOWN, { 0 }, 0, BtnIdx_Views },
+ };
+ 
++// Button sizes by the rules in 98's comctl32 (its toolbar recalculation) as browseui
++// sets it up: padding 7 by 6, one line of text in the desktop icon title font, every
++// button as wide as the widest, at most 76 pixels (60 plus 4 times BROWSELC string
++// 12643). A drop-down arrow is as wide as a menu check mark; on a button that is
++// all drop-down it overlaps the button by 6.
++static void SizeWin98Toolbar(HWND toolbar)
++{
++    static HFONT font = NULL;
++    LOGFONTW logFont;
++    if (!font && SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(logFont), &logFont, 0))
++        font = CreateFontIndirectW(&logFont);
++    if (font)
++        SendMessageW(toolbar, WM_SETFONT, (WPARAM)font, FALSE);
++    SendMessageW(toolbar, TB_SETPADDING, 0, MAKELPARAM(7, 6));
++
++    const int bitmap = 20, paddingX = 7, paddingY = 6, maximum = 76;
++    const int arrow = GetSystemMetrics(SM_CYMENUCHECK);
++    const int edge = GetSystemMetrics(SM_CXEDGE);
++
++    HDC dc = GetDC(toolbar);
++    HGDIOBJ previous = SelectObject(dc, font ? (HGDIOBJ)font : GetStockObject(DEFAULT_GUI_FONT));
++    TEXTMETRICW metrics;
++    GetTextMetricsW(dc, &metrics);
++
++    int widest = bitmap;
++    for (UINT i = 0; i < _countof(tbButtons98); ++i)
++    {
++        if (tbButtons98[i].fsStyle & BTNS_SEP)
++            continue;
++        WCHAR text[64] = L"";
++        if (SendMessageW(toolbar, TB_GETBUTTONTEXTW, tbButtons98[i].idCommand, 0) < (int)_countof(text))
++            SendMessageW(toolbar, TB_GETBUTTONTEXTW, tbButtons98[i].idCommand, (LPARAM)text);
++        RECT bounds = { 0, 0, 0, 0 };
++        DrawTextW(dc, text, -1, &bounds, DT_CALCRECT | DT_SINGLELINE | DT_CENTER);
++        int content = bounds.right;
++        if ((tbButtons98[i].fsStyle & BTNS_WHOLEDROPDOWN) == BTNS_WHOLEDROPDOWN)
++            content = max(content, arrow + 2 * edge + bitmap);
++        widest = max(widest, content);
++    }
++    SelectObject(dc, previous);
++    ReleaseDC(toolbar, dc);
++
++    const int width = min(widest + paddingX, maximum);
++    const int height = bitmap + 1 + metrics.tmHeight + paddingY;
++    SendMessageW(toolbar, TB_SETBUTTONSIZE, 0, MAKELPARAM(width, height));
++
++    for (UINT i = 0; i < _countof(tbButtons98); ++i)
++    {
++        const TBBUTTON &button = tbButtons98[i];
++        if (button.fsStyle & BTNS_SEP)
++            continue;
++        TBBUTTONINFOW info = { sizeof(info) };
++        info.dwMask = TBIF_SIZE;
++        if ((button.fsStyle & BTNS_WHOLEDROPDOWN) == BTNS_WHOLEDROPDOWN)
++            info.cx = (WORD)(width + arrow - 3 * edge);
++        else if (button.fsStyle & BTNS_DROPDOWN)
++            info.cx = (WORD)(width + arrow);
++        else
++            info.cx = (WORD)width;
++        SendMessageW(toolbar, TB_SETBUTTONINFOW, button.idCommand, (LPARAM)&info);
++    }
++
++    WCHAR report[128];
++    StringCchPrintfW(report, _countof(report), L"browseui: 98 toolbar buttons %d by %d, text height %d\n",
++                     width, height, metrics.tmHeight);
++    OutputDebugStringW(report);
++    for (int i = 0; i < (int)SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0); ++i)
++    {
++        RECT item;
++        if (SendMessageW(toolbar, TB_GETITEMRECT, i, (LPARAM)&item))
++        {
++            StringCchPrintfW(report, _countof(report), L"browseui: item %d from %d to %d\n", i, item.left, item.right);
++            OutputDebugStringW(report);
++        }
++    }
++}
++
+ static HIMAGELIST LoadWin98Strip(int id)
+ {
+     HBITMAP strip = (HBITMAP)LoadImageW(Win98Browseui(), MAKEINTRESOURCEW(id), IMAGE_BITMAP,
+@@ -349,7 +428,10 @@ HRESULT STDMETHODCALLTYPE CToolsBand::SetSite(IUnknown* pUnkSite){
+     SendMessage(TB_SETIMAGELIST, 0, (LPARAM) m_himlNormal);
+     SendMessage(TB_SETHOTIMAGELIST, 0, (LPARAM) m_himlHot);
+     if (Win98Mode())
++    {
+         SendMessage(TB_ADDBUTTONSW, _countof(tbButtons98), (LPARAM)&tbButtons98);
++        SizeWin98Toolbar(m_hWnd);
++    }
+     else
+         SendMessage(TB_ADDBUTTONSW, numShownButtons, (LPARAM)&tbButtonsAdd);
+ 

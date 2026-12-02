@@ -1,0 +1,91 @@
+diff --git a/dll/win32/browseui/win98find.cpp b/dll/win32/browseui/win98find.cpp
+index ca9c311..e895952 100644
+--- a/dll/win32/browseui/win98find.cpp
++++ b/dll/win32/browseui/win98find.cpp
+@@ -429,6 +429,10 @@ void CFind::MakePages()
+             continue;
+         WCHAR title[64] = L"";
+         GetWindowTextW(fPages[i], title, _countof(title));
++        /* the dialog's caption names the tab; the page itself has no frame */
++        LONG_PTR style = GetWindowLongPtrW(fPages[i], GWL_STYLE);
++        SetWindowLongPtrW(fPages[i], GWL_STYLE,
++                          (style & ~(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_POPUP)) | WS_CHILD);
+         TCITEMW tab = { 0 };
+         tab.mask = TCIF_TEXT;
+         tab.pszText = title;
+@@ -438,7 +442,7 @@ void CFind::MakePages()
+     for (int i = 0; i < 3; ++i)
+         if (fPages[i])
+             SetWindowPos(fPages[i], HWND_TOP, area.left, area.top, area.right - area.left,
+-                         area.bottom - area.top, SWP_NOACTIVATE);
++                         area.bottom - area.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+ }
+ 
+ void CFind::AddLookIn(LPCWSTR text, LPCWSTR folders, LPCWSTR iconPath, int indent)
+@@ -695,6 +699,12 @@ void CFind::Layout()
+     int tabWidth = max(static_cast<int>(fTabArea.right - fTabArea.left),
+                        static_cast<int>(client.right - fTabArea.left * 3 - buttonWidth));
+     SetWindowPos(fTabs, NULL, 0, 0, tabWidth, fTabArea.bottom - fTabArea.top, SWP_NOMOVE | SWP_NOZORDER);
++    RECT page = { fTabArea.left, fTabArea.top, fTabArea.left + tabWidth, fTabArea.bottom };
++    SendMessageW(fTabs, TCM_ADJUSTRECT, FALSE, reinterpret_cast<LPARAM>(&page));
++    for (int i = 0; i < 3; ++i)
++        if (fPages[i])
++            SetWindowPos(fPages[i], NULL, page.left, page.top, page.right - page.left, page.bottom - page.top,
++                         SWP_NOZORDER | SWP_NOACTIVATE);
+     int x = tabWidth + fTabArea.left * 2;
+     static const int buttons[] = { ID_FINDNOW, ID_STOP, ID_NEWSEARCH, ID_ANIMATION };
+     for (int i = 0; i < 4; ++i)
+@@ -745,7 +755,7 @@ void CFind::Expand()
+     ShowWindow(GetDlgItem(fWindow, ID_STATUS), SW_SHOW);
+     RECT frame;
+     GetWindowRect(fWindow, &frame);
+-    SetWindowPos(fWindow, NULL, 0, 0, max(static_cast<int>(frame.right - frame.left), 600), fCollapsed + 220,
++    SetWindowPos(fWindow, NULL, 0, 0, frame.right - frame.left, fCollapsed + 220,
+                  SWP_NOMOVE | SWP_NOZORDER);
+     Layout();
+ }
+diff --git a/dll/win32/browseui/win98view/CDefView.cpp b/dll/win32/browseui/win98view/CDefView.cpp
+index 9147fe5..cc80fce 100644
+--- a/dll/win32/browseui/win98view/CDefView.cpp
++++ b/dll/win32/browseui/win98view/CDefView.cpp
+@@ -34,6 +34,7 @@ TODO:
+ */
+ 
+ #include "precomp.h"
++#include "../win98res.h"
+ 
+ #include <atlwin.h>
+ #include <ui/rosctrls.h>
+@@ -794,6 +795,9 @@ void CDefView::CheckToolbar()
+ 
+ void CDefView::UpdateStatusbar()
+ {
++    if (Win98Mode())
++        return; /* the folder window writes Windows 98's status bar */
++
+     WCHAR szFormat[MAX_PATH];
+     WCHAR szPartText[MAX_PATH];
+     UINT cSelectedItems;
+@@ -868,6 +872,9 @@ void CDefView::UpdateStatusbar()
+ 
+ void CDefView::UpdateStatusbarLocation()
+ {
++    if (Win98Mode())
++        return;
++
+     LRESULT lResult;
+     LPARAM pIcon = NULL;
+     WCHAR szPartText[MAX_PATH];
+@@ -1005,7 +1012,11 @@ void CDefView::UpdateListColors()
+ 
+         SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                      L"ListviewShadow", NULL, &bDropShadow, &cbDropShadow);
+-        if (bDropShadow)
++        /* Over a wallpaper, names have no box behind them. */
++        WCHAR wallpaper[MAX_PATH] = L"";
++        DWORD cbWallpaper = sizeof(wallpaper) - sizeof(WCHAR);
++        SHGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper", NULL, wallpaper, &cbWallpaper);
++        if (bDropShadow || wallpaper[0])
+         {
+             /* Set the icon background transparent */
+             m_ListView.SetTextBkColor(CLR_NONE);

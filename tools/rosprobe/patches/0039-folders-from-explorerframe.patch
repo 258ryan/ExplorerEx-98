@@ -1,0 +1,31 @@
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index e485b078..61f41426 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -1,8 +1,9 @@
+ /*
+  * Hosting folder windows. ExplorerEx loads this library and calls
+- * Win98StartFolderHost; the folders Windows is about to open itself then arrive
+- * through ExplorerEx's hook (Win98TakeFolder). The host also writes the registry
+- * entries Windows 98's setup wrote for folder windows.
++ * Win98StartFolderHost; the folders Windows opens then arrive through
++ * ExplorerEx's own ExplorerFrame.dll, which serves Windows' folder window host
++ * (Win98TakeFolder). The host also writes the registry entries Windows 98's
++ * setup wrote for folder windows.
+  */
+ #include "precomp.h"
+ 
+@@ -308,9 +309,10 @@ static void LogFolder(LPCWSTR what, LPCITEMIDLIST pidl)
+ }
+ 
+ /*
+- * ExplorerEx calls this from its hook in ExplorerFrame, on the thread Windows
+- * made for a folder window of its own. S_OK: the folder opens in a Windows 98
+- * window instead, here or, from another Explorer process, in the shell's.
++ * ExplorerEx's ExplorerFrame.dll calls this when Windows asks its folder window
++ * host to show a folder. S_OK: the folder opens in a Windows 98 window, here
++ * or, from another Explorer process, in the shell's. S_FALSE: Windows' own
++ * window shows it.
+  */
+ extern "C" HRESULT WINAPI Win98TakeFolder(LPCITEMIDLIST pidl, BOOL explore)
+ {

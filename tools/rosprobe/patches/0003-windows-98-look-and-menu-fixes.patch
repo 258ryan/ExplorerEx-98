@@ -1,0 +1,641 @@
+diff --git a/dll/win32/browseui/CMakeLists.txt b/dll/win32/browseui/CMakeLists.txt
+index c138e89..7988f38 100644
+--- a/dll/win32/browseui/CMakeLists.txt
++++ b/dll/win32/browseui/CMakeLists.txt
+@@ -32,6 +32,7 @@ list(APPEND SOURCE
+     settings.cpp
+     shellbrowser.cpp
+     toolsband.cpp
++    win98res.cpp
+     travellog.cpp
+     CProgressDialog.cpp
+     CUserAssist.cpp
+diff --git a/dll/win32/browseui/addressband.cpp b/dll/win32/browseui/addressband.cpp
+index 51a8073..f5e9198 100644
+--- a/dll/win32/browseui/addressband.cpp
++++ b/dll/win32/browseui/addressband.cpp
+@@ -54,6 +54,8 @@ CAddressBand::~CAddressBand()
+ 
+ BOOL CAddressBand::ShouldShowGoButton()
+ {
++    if (Win98Mode())
++        return FALSE; // the Windows 98 folder window has none
+     return SHRegGetBoolUSValueW(L"Software\\Microsoft\\Internet Explorer\\Main", L"ShowGoButton", FALSE, TRUE);
+ }
+ 
+diff --git a/dll/win32/browseui/brandband.cpp b/dll/win32/browseui/brandband.cpp
+index 230ab94..cc4032c 100644
+--- a/dll/win32/browseui/brandband.cpp
++++ b/dll/win32/browseui/brandband.cpp
+@@ -88,6 +88,24 @@ void CBrandBand::SelectImage()
+     BITMAP                                  bitmapInfo;
+     int                                     resourceID;
+ 
++    if (Win98Mode())
++    {
++        // Windows 98's logo strips: 38, 26 and 22 pixel frames.
++        GetClientRect(&clientRect);
++        clientSize = min(clientRect.right - clientRect.left, clientRect.bottom - clientRect.top);
++        resourceID = clientSize >= gLargeImageSize ? 304 : clientSize >= gMediumImageSize ? 305 : 306;
++        if (fImageBitmap)
++            DeleteObject(fImageBitmap);
++        fImageBitmap = (HBITMAP)LoadImageW(Win98Browseui(), MAKEINTRESOURCEW(resourceID), IMAGE_BITMAP,
++                                           0, 0, LR_CREATEDIBSECTION);
++        if (fImageBitmap && GetObjectW(fImageBitmap, sizeof(bitmapInfo), &bitmapInfo))
++        {
++            fBitmapSize = bitmapInfo.bmWidth;
++            fMaxFrameCount = bitmapInfo.bmHeight / fBitmapSize;
++        }
++        return;
++    }
++
+     screenDepth = SHGetCurColorRes();
+     GetClientRect(&clientRect);
+     clientWidth = clientRect.right - clientRect.left;
+@@ -129,6 +147,13 @@ HRESULT STDMETHODCALLTYPE CBrandBand::GetBandInfo(DWORD dwBandID, DWORD dwViewMo
+         pdbi->ptActual.x = 38;
+         pdbi->ptActual.y = 38;
+     }
++    if (Win98Mode())
++    {
++        // A 38 pixel wide black box that is as tall as the menu bar beside it.
++        pdbi->ptMinSize.x = pdbi->ptMaxSize.x = pdbi->ptActual.x = 38;
++        pdbi->ptMinSize.y = pdbi->ptActual.y = 22;
++        pdbi->ptIntegral.y = 1;
++    }
+     if (pdbi->dwMask & DBIM_TITLE)
+         wcscpy(pdbi->wszTitle, L"");
+     if (pdbi->dwMask & DBIM_MODEFLAGS)
+@@ -383,6 +408,8 @@ HRESULT STDMETHODCALLTYPE CBrandBand::Invoke(DISPID dispIdMember, REFIID riid, L
+ 
+ LRESULT CBrandBand::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+ {
++    if (Win98Mode())
++        SelectImage(); // the frame size follows the space available
+     Invalidate(FALSE);
+     return 0;
+ }
+@@ -405,6 +432,19 @@ LRESULT CBrandBand::OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
+     dc = BeginPaint(&paintInfo);
+     GetClientRect(&clientRect);
+ 
++    if (Win98Mode() && fImageBitmap)
++    {
++        HDC source = CreateCompatibleDC(dc);
++        HGDIOBJ previous = SelectObject(source, fImageBitmap);
++        FillSolidRect(dc, &clientRect, GetPixel(source, 0, 0));
++        BitBlt(dc, (clientRect.right - fBitmapSize) / 2, (clientRect.bottom - fBitmapSize) / 2,
++               fBitmapSize, fBitmapSize, source, 0, fCurrentFrame * fBitmapSize, SRCCOPY);
++        SelectObject(source, previous);
++        DeleteDC(source);
++        EndPaint(&paintInfo);
++        return 0;
++    }
++
+     destinationPoint.x = (clientRect.right - clientRect.left - fBitmapSize) / 2;
+     destinationPoint.y = (clientRect.bottom - clientRect.top - fBitmapSize) / 2;
+ 
+diff --git a/dll/win32/browseui/desktopipc.cpp b/dll/win32/browseui/desktopipc.cpp
+index c73d0ff..cf8efc8 100644
+--- a/dll/win32/browseui/desktopipc.cpp
++++ b/dll/win32/browseui/desktopipc.cpp
+@@ -372,9 +372,13 @@ static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
+         // TODO: IShellWindows::FindWindowSW(...) and reuse the existing IShellBrowser
+     }
+ #endif
++    Win98ClassicControls();
+     hResult = CShellBrowser_CreateInstance(IID_PPV_ARG(IShellBrowser, &psb));
+     if (FAILED_UNEXPECTEDLY(hResult))
+         return hResult;
++    HWND frame = NULL;
++    if (SUCCEEDED(IUnknown_GetWindow(psb, &frame)))
++        Win98ClassicFrame(frame);
+ 
+     if (parameters->dwFlags & SH_EXPLORER_CMDLINE_FLAG_EMBED)
+     {
+diff --git a/dll/win32/browseui/internettoolbar.cpp b/dll/win32/browseui/internettoolbar.cpp
+index c24be0d..8d38dd5 100644
+--- a/dll/win32/browseui/internettoolbar.cpp
++++ b/dll/win32/browseui/internettoolbar.cpp
+@@ -503,10 +503,11 @@ static HRESULT GetFavoritesFolder(IShellFolder ** ppsfFavorites, LPITEMIDLIST *
+     hr = CMergedFolder_CreateInstance(IID_PPV_ARG(IAugmentedShellFolder, &pasf));
+     if (FAILED_UNEXPECTEDLY(hr))
+     {
++        // The merging object is not available on Windows: the user's own favorites will do.
+         *ppsfFavorites = psfUserFavorites.Detach();
+         *ppidl = pidlUserFavorites;
+         ILFree(pidlCommonFavorites);
+-        return hr;
++        return S_OK;
+     }
+ 
+     hr = pasf->AddNameSpace(NULL, psfUserFavorites, pidlUserFavorites, 0xFF00);
+@@ -555,7 +556,7 @@ HRESULT STDMETHODCALLTYPE CMenuCallback::GetObject(LPSMDATA psmd, REFIID riid, v
+     hResult = parentMenu->GetMenu(&parentHMenu, &ownerWindow, NULL);
+     if (FAILED_UNEXPECTEDLY(hResult))
+         return hResult;
+-    favoritesHMenu = GetSubMenu(parentHMenu, 3);
++    favoritesHMenu = SHGetMenuFromID(parentHMenu, FCIDM_MENU_FAVORITES);
+     if (favoritesHMenu == NULL)
+         return E_FAIL;
+ 
+@@ -783,7 +784,7 @@ HRESULT CInternetToolbar::CreateMenuBar(IShellMenu **pMenuBar)
+         HMENU hMenuBar = (HMENU) V_INTREF(&menuOut);
+ 
+         // FIXME: Figure out the proper way to do this.
+-        HMENU hMenuFavs = GetSubMenu(hMenuBar, 3);
++        HMENU hMenuFavs = SHGetMenuFromID(hMenuBar, FCIDM_MENU_FAVORITES);
+         if (hMenuFavs)
+         {
+             DeleteMenu(hMenuFavs, IDM_FAVORITES_EMPTY, MF_BYCOMMAND);
+@@ -1151,14 +1152,16 @@ HRESULT STDMETHODCALLTYPE CInternetToolbar::InitNew()
+ 
+     // FIXME: The ROS Rebar does not properly support fixed-size items such as the brandband,
+     // and it will put them in their own row, sized to take up the whole row.
+-#if 0
+-    /* Create and attach the brand/logo to the rebar */
+-    hResult = CBrandBand_CreateInstance(IID_PPV_ARG(IUnknown, &logoBar));
+-    if (FAILED_UNEXPECTEDLY(hResult))
+-        return hResult;
+-    AddDockItem(logoBar, ITBBID_BRANDBAND, CDockSite::ITF_NOGRIPPER | CDockSite::ITF_NOTITLE | CDockSite::ITF_FIXEDSIZE);
+-    fLogoBar.Attach(logoBar.Detach());                  // transfer the ref count
+-#endif
++    /* Create and attach the brand/logo to the rebar. Left out of the ReactOS look
++       because of the FIXME above; this build uses Windows' rebar control. */
++    if (Win98Mode())
++    {
++        hResult = CBrandBand_CreateInstance(IID_PPV_ARG(IUnknown, &logoBar));
++        if (FAILED_UNEXPECTEDLY(hResult))
++            return hResult;
++        AddDockItem(logoBar, ITBBID_BRANDBAND, CDockSite::ITF_NOGRIPPER | CDockSite::ITF_NOTITLE | CDockSite::ITF_FIXEDSIZE);
++        fLogoBar.Attach(logoBar.Detach());              // transfer the ref count
++    }
+ 
+     /* Create and attach the standard toolbar to the rebar */
+     hResult = CToolsBand_CreateInstance(IID_PPV_ARG(IUnknown, &toolsBar));
+@@ -1594,8 +1597,8 @@ HRESULT STDMETHODCALLTYPE CInternetToolbar::QueryBand(DWORD dwBandID,
+         return E_POINTER;
+     if (dwBandID == ITBBID_MENUBAND && fMenuBar.p != NULL)
+         return fMenuBar->QueryInterface(IID_PPV_ARG(IDeskBand, ppstb));
+-    //if (dwBandID == ITBBID_BRANDBAND && fLogoBar.p != NULL)
+-    //    return fLogoBar->QueryInterface(IID_PPV_ARG(IDeskBand, ppstb));
++    if (dwBandID == ITBBID_BRANDBAND && fLogoBar.p != NULL)
++        return fLogoBar->QueryInterface(IID_PPV_ARG(IDeskBand, ppstb));
+     *ppstb = NULL;
+     return E_FAIL;
+ }
+diff --git a/dll/win32/browseui/precomp.h b/dll/win32/browseui/precomp.h
+index a3175a9..532fe01 100644
+--- a/dll/win32/browseui/precomp.h
++++ b/dll/win32/browseui/precomp.h
+@@ -37,6 +37,7 @@
+ 
+ #include "resource.h"
+ #include "settings.h"
++#include "win98res.h"
+ 
+ #include "ACLCustomMRU.h"
+ #include "aclhistory.h"
+diff --git a/dll/win32/browseui/shellbrowser.cpp b/dll/win32/browseui/shellbrowser.cpp
+index dda4114..18b4db2 100644
+--- a/dll/win32/browseui/shellbrowser.cpp
++++ b/dll/win32/browseui/shellbrowser.cpp
+@@ -258,6 +258,8 @@ struct MenuBandInfo {
+ 
+ #define BWM_ONDISPLAYCHANGEDELAYED (WM_APP)
+ 
++static HMENU LoadCabinetMenu();
++
+ class CShellBrowser :
+     public CWindowImpl<CShellBrowser, CWindow, CFrameWinTraits>,
+     public CComObjectRootEx<CComMultiThreadModelNoCS>,
+@@ -647,6 +649,7 @@ public:
+     LRESULT OnGoUpLevel(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
+     LRESULT OnBackspace(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
+     LRESULT OnGoHome(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
++    LRESULT OnGoMyComputer(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
+     LRESULT OnAddToFavorites(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
+     LRESULT OnOrganizeFavorites(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
+     LRESULT OnToggleFullscreen(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
+@@ -702,6 +705,7 @@ public:
+         COMMAND_ID_HANDLER(IDM_GOTO_FORWARD, OnGoForward)
+         COMMAND_ID_HANDLER(IDM_GOTO_UPONELEVEL, OnGoUpLevel)
+         COMMAND_ID_HANDLER(IDM_GOTO_HOMEPAGE, OnGoHome)
++        COMMAND_ID_HANDLER(0xA132, OnGoMyComputer) // Go, My Computer in 98's menu
+         COMMAND_ID_HANDLER(IDM_FAVORITES_ADDTOFAVORITES, OnAddToFavorites)
+         COMMAND_ID_HANDLER(IDM_FAVORITES_ORGANIZEFAVORITES, OnOrganizeFavorites)
+         COMMAND_ID_HANDLER(IDM_VIEW_STATUSBAR, OnToggleStatusBarVisible)
+@@ -1850,6 +1854,12 @@ void CShellBrowser::UpdateViewMenu(HMENU theMenu)
+         toolbarMenu = GetSubMenu(toolbarMenuBar, 0);
+         RemoveMenu(toolbarMenuBar, 0, MF_BYPOSITION);
+         DestroyMenu(toolbarMenuBar);
++        if (Win98Mode())
++        {
++            DeleteMenu(toolbarMenu, IDM_TOOLBARS_LOCKTOOLBARS, MF_BYCOMMAND);
++            DeleteMenu(toolbarMenu, IDM_TOOLBARS_GOBUTTON, MF_BYCOMMAND);
++            Win98TidySeparators(toolbarMenu);
++        }
+ 
+         // TODO: Implement
+         SHEnableMenuItem(toolbarMenu, IDM_TOOLBARS_STANDARDBUTTONS, commandList[0].cmdf & OLECMDF_ENABLED);
+@@ -2205,7 +2215,7 @@ HRESULT STDMETHODCALLTYPE CShellBrowser::Exec(const GUID *pguidCmdGroup, DWORD n
+             case 0x35: // don't do this, and the internet toolbar doesn't create a menu band
+                 V_VT(pvaOut) = VT_INT_PTR;
+                 V_INTREF(pvaOut) = reinterpret_cast<INT *>(
+-                    LoadMenu(_AtlBaseModule.GetResourceInstance(), MAKEINTRESOURCE(IDM_CABINET_MAINMENU)));
++                    LoadCabinetMenu());
+                 return S_OK;
+             case 0x38:
+                 // indicate if this cabinet was opened as a browser
+@@ -2305,9 +2315,17 @@ HRESULT STDMETHODCALLTYPE CShellBrowser::ContextSensitiveHelp(BOOL fEnterMode)
+     return E_NOTIMPL;
+ }
+ 
++static HMENU LoadCabinetMenu()
++{
++    HMENU menu = Win98LoadFolderMenu();
++    if (menu)
++        return menu;
++    return LoadMenu(_AtlBaseModule.GetResourceInstance(), MAKEINTRESOURCE(IDM_CABINET_MAINMENU));
++}
++
+ HRESULT STDMETHODCALLTYPE CShellBrowser::InsertMenusSB(HMENU hmenuShared, LPOLEMENUGROUPWIDTHS lpMenuWidths)
+ {
+-    HMENU mainMenu = LoadMenu(_AtlBaseModule.GetResourceInstance(), MAKEINTRESOURCE(IDM_CABINET_MAINMENU));
++    HMENU mainMenu = LoadCabinetMenu();
+ 
+     Shell_MergeMenus(hmenuShared, mainMenu, 0, 0, FCIDM_BROWSERLAST, MM_SUBMENUSHAVEIDS);
+ 
+@@ -2335,10 +2353,10 @@ HRESULT STDMETHODCALLTYPE CShellBrowser::SetMenuSB(HMENU hmenuShared, HOLEMENU h
+ 
+     if (!hmenuShared)
+     {
+-        hmenuShared = LoadMenu(_AtlBaseModule.GetResourceInstance(), MAKEINTRESOURCE(IDM_CABINET_MAINMENU));
++        hmenuShared = LoadCabinetMenu();
+     }
+     // FIXME: Figure out the proper way to do this.
+-    HMENU hMenuFavs = GetSubMenu(hmenuShared, 3);
++    HMENU hMenuFavs = SHGetMenuFromID(hmenuShared, FCIDM_MENU_FAVORITES);
+     if (hMenuFavs)
+     {
+         DeleteMenu(hMenuFavs, IDM_FAVORITES_EMPTY, MF_BYCOMMAND);
+@@ -2349,6 +2367,16 @@ HRESULT STDMETHODCALLTYPE CShellBrowser::SetMenuSB(HMENU hmenuShared, HOLEMENU h
+         return hResult;
+     fCurrentMenuBar = hmenuShared;
+     BuildExplorerBandMenu();
++    if (Win98Mode())
++    {
++        // 98's menu ends the Explorer Bar list with its own separator item.
++        HMENU bars = SHGetMenuFromID(fCurrentMenuBar, IDM_VIEW_EXPLORERBAR);
++        if (bars)
++        {
++            DeleteMenu(bars, 0xA23A, MF_BYCOMMAND);
++            Win98TidySeparators(bars);
++        }
++    }
+     return S_OK;
+ }
+ 
+@@ -3928,10 +3956,15 @@ LRESULT CShellBrowser::OnInitMenuPopup(UINT uMsg, WPARAM wParam, LPARAM lParam,
+         UpdateViewMenu(theMenu);
+         menuIndex = 2;
+     }
+-    else if (theMenu == SHGetMenuFromID(fCurrentMenuBar, FCIDM_MENU_FAVORITES))
++    else if (Win98Mode() && theMenu == SHGetMenuFromID(fCurrentMenuBar, FCIDM_MENU_EXPLORE))
+     {
++        UpdateGotoMenu(theMenu); // Go is on the menu bar in Windows 98
+         menuIndex = 3;
+     }
++    else if (theMenu == SHGetMenuFromID(fCurrentMenuBar, FCIDM_MENU_FAVORITES))
++    {
++        menuIndex = Win98Mode() ? 4 : 3;
++    }
+     else if (theMenu == SHGetMenuFromID(fCurrentMenuBar, FCIDM_MENU_TOOLS))
+     {
+         // FIXME: Remove once implemented
+@@ -3984,8 +4017,9 @@ LRESULT CShellBrowser::OnFolderOptions(WORD wNotifyCode, WORD wID, HWND hWndCtl,
+ {
+     C_ASSERT(FCIDM_SHBROWSER_OPTIONS == IDM_TOOLS_FOLDEROPTIONS && FCIDM_SHBROWSER_OPTIONS == 0xA123);
+     HRESULT hResult = DoFolderOptions();
++    // The ReactOS property page does not exist on Windows: show Windows' own dialog.
+     if (FAILED(hResult))
+-        TRACE("DoFolderOptions failed with hResult=%08lx\n", hResult);
++        ShellExecuteW(m_hWnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+     return 0;
+ }
+ 
+@@ -4005,7 +4039,7 @@ LRESULT CShellBrowser::OnDisconnectNetworkDrive(WORD wNotifyCode, WORD wID, HWND
+ 
+ LRESULT CShellBrowser::OnAboutReactOS(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled)
+ {
+-    ShellAbout(m_hWnd, _T("ReactOS"), NULL, NULL);
++    ShellAbout(m_hWnd, Win98Mode() ? _T("Windows") : _T("ReactOS"), NULL, NULL);
+     return 0;
+ }
+ 
+@@ -4041,6 +4075,14 @@ LRESULT CShellBrowser::OnGoHome(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &
+     return 0;
+ }
+ 
++LRESULT CShellBrowser::OnGoMyComputer(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled)
++{
++    CComHeapPtr<ITEMIDLIST> drives;
++    if (SUCCEEDED(SHGetSpecialFolderLocation(m_hWnd, CSIDL_DRIVES, &drives)))
++        BrowseObject(drives, SBSP_ABSOLUTE | SBSP_SAMEBROWSER);
++    return 0;
++}
++
+ LRESULT CShellBrowser::OnBackspace(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled)
+ {
+     HRESULT hResult;
+diff --git a/dll/win32/browseui/toolsband.cpp b/dll/win32/browseui/toolsband.cpp
+index 3c78013..7ea423c 100644
+--- a/dll/win32/browseui/toolsband.cpp
++++ b/dll/win32/browseui/toolsband.cpp
+@@ -23,6 +23,7 @@ Implements the toolbar band of a cabinet window
+ */
+ 
+ #include "precomp.h"
++#include <uxtheme.h>
+ 
+ class CToolsBand :
+     public CWindowImpl<CToolsBand, CWindow, CControlWinTraits>,
+@@ -255,6 +256,40 @@ TBBUTTON tbButtonsAdd[numShownButtons + numHiddenButtons] =
+     { folderOptionsImageIndex, IDM_TOOLS_FOLDEROPTIONS, TBSTATE_ENABLED, BTNS_BUTTON, { 0 }, 0, BtnIdx_FolderOptions },
+ };
+ 
++// The Windows 98 folder window. Cut to Properties and the separators follow the
++// button table in 98's shell32; Back, Forward, Up and Views come with them as on a
++// real 98 window. Picture numbers index the 98 browseui strips 276 and 277.
++static const TBBUTTON tbButtons98[] =
++{
++    { backImageIndex, IDM_GOTO_BACK, TBSTATE_ENABLED, BTNS_DROPDOWN | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Back },
++    { forwardImageIndex, IDM_GOTO_FORWARD, TBSTATE_ENABLED, BTNS_DROPDOWN | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Forward },
++    { upImageIndex, IDM_GOTO_UPONELEVEL, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Up },
++    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { cutImageIndex, gCutCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Cut },
++    { copyImageIndex, gCopyCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Copy },
++    { pasteImageIndex, gPasteCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Paste },
++    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { undoImageIndex, gUndoCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Undo },
++    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { deleteImageIndex, gDeleteCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Delete },
++    { propertiesImageIndex, gPropertiesCommandID, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Properties },
++    { 6, -1, TBSTATE_ENABLED, BTNS_SEP },
++    { 37, gViewsCommandID, TBSTATE_ENABLED, BTNS_WHOLEDROPDOWN | BTNS_AUTOSIZE, { 0 }, 0, BtnIdx_Views },
++};
++
++static HIMAGELIST LoadWin98Strip(int id)
++{
++    HBITMAP strip = (HBITMAP)LoadImageW(Win98Browseui(), MAKEINTRESOURCEW(id), IMAGE_BITMAP,
++                                        0, 0, LR_CREATEDIBSECTION);
++    if (!strip)
++        return NULL;
++    HIMAGELIST list = ImageList_Create(20, 20, ILC_COLOR24 | ILC_MASK, 46, 0);
++    if (list)
++        ImageList_AddMasked(list, strip, RGB(255, 0, 255));
++    DeleteObject(strip);
++    return list;
++}
++
+ HRESULT STDMETHODCALLTYPE CToolsBand::SetSite(IUnknown* pUnkSite){
+     HWND                    parentWindow;
+     HWND                    toolbar;
+@@ -276,18 +311,20 @@ HRESULT STDMETHODCALLTYPE CToolsBand::SetSite(IUnknown* pUnkSite){
+                     TBSTYLE_EX_DOUBLEBUFFER,
+                     TOOLBARCLASSNAMEW, NULL,
+                     WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN |
+-                    TBSTYLE_TOOLTIPS | TBSTYLE_TRANSPARENT | TBSTYLE_REGISTERDROP | TBSTYLE_LIST | TBSTYLE_FLAT |
++                    TBSTYLE_TOOLTIPS | TBSTYLE_TRANSPARENT | TBSTYLE_REGISTERDROP | (Win98Mode() ? 0 : TBSTYLE_LIST) | TBSTYLE_FLAT |
+                     CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_TOP,
+                     0, 0, 500, 20, parentWindow, NULL, _AtlBaseModule.GetModuleInstance(), 0);
+     if (toolbar == NULL)
+         return E_FAIL;
+     SubclassWindow(toolbar);
++    if (Win98Mode())
++        SetWindowTheme(toolbar, L"", L"");
+     SendMessage(TB_ADDSTRINGW, (WPARAM) GetModuleHandle(L"browseui.dll"), IDS_STANDARD_TOOLBAR);
+ 
+     SendMessage(WM_USER + 100, GetSystemMetrics(SM_CXEDGE) / 2, 0);
+     SendMessage(TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+     SendMessage(TB_SETMAXTEXTROWS, 1, 0);
+-    SendMessage(TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_HIDECLIPPEDBUTTONS | TBSTYLE_EX_MIXEDBUTTONS | TBSTYLE_EX_DRAWDDARROWS);
++    SendMessage(TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_HIDECLIPPEDBUTTONS | (Win98Mode() ? 0 : TBSTYLE_EX_MIXEDBUTTONS) | TBSTYLE_EX_DRAWDDARROWS);
+ 
+     m_himlNormal = ImageList_LoadImageW(_AtlBaseModule.GetResourceInstance(),
+                                         MAKEINTRESOURCEW(IDB_SHELL_EXPLORER_LG),
+@@ -297,9 +334,24 @@ HRESULT STDMETHODCALLTYPE CToolsBand::SetSite(IUnknown* pUnkSite){
+                                      MAKEINTRESOURCEW(IDB_SHELL_EXPLORER_LG_HOT),
+                                      0, 0, RGB(255, 0, 255), IMAGE_BITMAP, LR_DEFAULTSIZE | LR_CREATEDIBSECTION);
+ 
++    if (Win98Mode())
++    {
++        HIMAGELIST normal = LoadWin98Strip(276), hot = LoadWin98Strip(277);
++        if (normal && hot)
++        {
++            ImageList_Destroy(m_himlNormal);
++            ImageList_Destroy(m_himlHot);
++            m_himlNormal = normal;
++            m_himlHot = hot;
++        }
++    }
++
+     SendMessage(TB_SETIMAGELIST, 0, (LPARAM) m_himlNormal);
+     SendMessage(TB_SETHOTIMAGELIST, 0, (LPARAM) m_himlHot);
+-    SendMessage(TB_ADDBUTTONSW, numShownButtons, (LPARAM)&tbButtonsAdd);
++    if (Win98Mode())
++        SendMessage(TB_ADDBUTTONSW, _countof(tbButtons98), (LPARAM)&tbButtons98);
++    else
++        SendMessage(TB_ADDBUTTONSW, numShownButtons, (LPARAM)&tbButtonsAdd);
+ 
+     return hResult;
+ }
+diff --git a/dll/win32/browseui/win98res.cpp b/dll/win32/browseui/win98res.cpp
+new file mode 100644
+index 0000000..8159131
+--- /dev/null
++++ b/dll/win32/browseui/win98res.cpp
+@@ -0,0 +1,159 @@
++/*
++ * Optional Windows 98 appearance, taken at run time from the user's own copy of
++ * the Windows 98 files: Win98Res next to this library, or C:\Win98Res.
++ * The files are only read as data; none of their code runs.
++ */
++#include "precomp.h"
++#include <uxtheme.h>
++
++#ifndef LOAD_LIBRARY_AS_IMAGE_RESOURCE
++#define LOAD_LIBRARY_AS_IMAGE_RESOURCE 0x20 // Windows Vista and later
++#endif
++
++static HMODULE LoadFrom(LPCWSTR folder, LPCWSTR name)
++{
++    WCHAR path[MAX_PATH];
++    StringCchPrintfW(path, _countof(path), L"%s\\Win98Res\\%s", folder, name);
++    return LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
++}
++
++struct Win98Files
++{
++    HMODULE browseui;
++    HMODULE browselc;
++};
++
++static const Win98Files& Files()
++{
++    static Win98Files files = { NULL, NULL };
++    static BOOL looked = FALSE;
++    if (looked)
++        return files;
++
++    WCHAR folders[2][MAX_PATH] = { L"", L"" };
++    GetModuleFileNameW(_AtlBaseModule.GetModuleInstance(), folders[0], MAX_PATH);
++    PathRemoveFileSpecW(folders[0]);
++    GetEnvironmentVariableW(L"SystemDrive", folders[1], MAX_PATH);
++
++    for (int i = 0; i < 2 && !files.browseui; ++i)
++    {
++        HMODULE ui = LoadFrom(folders[i], L"BROWSEUI.DLL");
++        HMODULE lc = LoadFrom(folders[i], L"BROWSELC.DLL");
++        /* Only the Windows 98 libraries have both the toolbar strip and the logo here. */
++        if (ui && lc && FindResourceW(ui, MAKEINTRESOURCEW(276), (LPCWSTR)RT_BITMAP) &&
++            FindResourceW(ui, MAKEINTRESOURCEW(306), (LPCWSTR)RT_BITMAP) &&
++            FindResourceW(lc, MAKEINTRESOURCEW(266), (LPCWSTR)RT_MENU))
++        {
++            files.browseui = ui;
++            files.browselc = lc;
++        }
++        else
++        {
++            if (ui) FreeLibrary(ui);
++            if (lc) FreeLibrary(lc);
++        }
++    }
++    OutputDebugStringW(files.browseui ? L"browseui: using the Windows 98 files in Win98Res\n"
++                                      : L"browseui: no Win98Res folder, keeping the ReactOS look\n");
++    looked = TRUE;
++    return files;
++}
++
++HMODULE Win98Browseui() { return Files().browseui; }
++HMODULE Win98Browselc() { return Files().browselc; }
++
++static BOOL IsSeparatorAt(HMENU menu, int position)
++{
++    MENUITEMINFOW info = { sizeof(info) };
++    info.fMask = MIIM_FTYPE;
++    return GetMenuItemInfoW(menu, position, TRUE, &info) && (info.fType & MFT_SEPARATOR);
++}
++
++void Win98TidySeparators(HMENU menu)
++{
++    BOOL previousWasSeparator = TRUE;
++    for (int i = 0; i < GetMenuItemCount(menu); )
++    {
++        BOOL separator = IsSeparatorAt(menu, i);
++        if (separator && previousWasSeparator)
++        {
++            RemoveMenu(menu, i, MF_BYPOSITION);
++            continue;
++        }
++        previousWasSeparator = separator;
++        ++i;
++    }
++    int last = GetMenuItemCount(menu) - 1;
++    if (last >= 0 && IsSeparatorAt(menu, last))
++        RemoveMenu(menu, last, MF_BYPOSITION);
++}
++
++/* Removes the direct child with this command or submenu number. */
++static void RemoveChild(HMENU menu, UINT id)
++{
++    for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i)
++    {
++        MENUITEMINFOW info = { sizeof(info) };
++        info.fMask = MIIM_ID;
++        if (GetMenuItemInfoW(menu, i, TRUE, &info) && info.wID == id)
++            DeleteMenu(menu, i, MF_BYPOSITION);
++    }
++}
++
++HMENU Win98LoadFolderMenu()
++{
++    if (!Win98Mode())
++        return NULL;
++    /* 266 is the menu Windows 98's browseui loads for shell folders. */
++    HMENU menu = LoadMenuW(Win98Browselc(), MAKEINTRESOURCEW(266));
++    if (!menu)
++        return NULL;
++
++    /* What its browseui then removes for a folder window on Windows 98. */
++    RemoveChild(menu, FCIDM_MENU_TOOLS);
++    HMENU file = SHGetMenuFromID(menu, FCIDM_MENU_FILE);
++    HMENU view = SHGetMenuFromID(menu, FCIDM_MENU_VIEW);
++    if (file)
++    {
++        RemoveChild(file, 0xA026);                  /* Work Offline: web browsing only */
++        Win98TidySeparators(file);
++    }
++    if (view)
++    {
++        RemoveChild(view, FCIDM_MENU_EXPLORE);      /* Go To: Go is on the menu bar */
++        RemoveChild(view, 0xA21C);                  /* Java Console */
++        RemoveChild(view, 0xA171);                  /* Internet Options: web pages only */
++        Win98TidySeparators(view);
++    }
++
++    /* Go entries for programs this browser cannot start yet are shown unavailable. */
++    static const UINT unavailable[] =
++        { 0xA128, 0xA126, 0xA12A, 0xA12B, 0xA341, 0xA342, 0xA343, 0xA344, 0xA345, 0xA346 };
++    for (UINT i = 0; i < _countof(unavailable); ++i)
++        EnableMenuItem(menu, unavailable[i], MF_BYCOMMAND | MF_GRAYED);
++
++    /* Windows 98 replaces the resource's "Windows 95" text. */
++    ModifyMenuW(menu, IDM_HELP_ABOUT, MF_BYCOMMAND | MF_STRING, IDM_HELP_ABOUT, L"&About Windows 98");
++    return menu;
++}
++
++void Win98ClassicControls()
++{
++    if (Win98Mode())
++        SetThemeAppProperties(0);
++}
++
++void Win98ClassicFrame(HWND frame)
++{
++    if (!Win98Mode() || !frame)
++        return;
++    typedef HRESULT (WINAPI *SetAttribute)(HWND, DWORD, LPCVOID, DWORD);
++    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
++    SetAttribute set = dwm ? (SetAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute") : NULL;
++    if (set)
++    {
++        DWORD disabled = 1; /* DWMNCRP_DISABLED */
++        set(frame, 2 /* DWMWA_NCRENDERING_POLICY */, &disabled, sizeof(disabled));
++    }
++    SetWindowTheme(frame, L"", L"");
++}
+diff --git a/dll/win32/browseui/win98res.h b/dll/win32/browseui/win98res.h
+new file mode 100644
+index 0000000..71c0b2e
+--- /dev/null
++++ b/dll/win32/browseui/win98res.h
+@@ -0,0 +1,18 @@
++/*
++ * Optional Windows 98 appearance, taken at run time from the user's own copy of
++ * the Windows 98 files. No Microsoft files are part of this program.
++ */
++#pragma once
++
++/* BROWSEUI.DLL (pictures) or BROWSELC.DLL (menus) from the Win98Res folder, or NULL. */
++HMODULE Win98Browseui();
++HMODULE Win98Browselc();
++inline BOOL Win98Mode() { return Win98Browseui() != NULL && Win98Browselc() != NULL; }
++
++/* The folder window's menu bar as Windows 98 builds it, or NULL when not in 98 mode. */
++HMENU Win98LoadFolderMenu();
++/* Removes leading, trailing and repeated separators. */
++void Win98TidySeparators(HMENU menu);
++/* Unthemed controls and window frame. */
++void Win98ClassicControls();
++void Win98ClassicFrame(HWND frame);

@@ -1,0 +1,1875 @@
+diff --git a/dll/win32/browseui/CMakeLists.txt b/dll/win32/browseui/CMakeLists.txt
+index 4b41008..3db8fad 100644
+--- a/dll/win32/browseui/CMakeLists.txt
++++ b/dll/win32/browseui/CMakeLists.txt
+@@ -36,6 +36,7 @@ list(APPEND SOURCE
+     win98res.cpp
+     win98shell.cpp
+     win98web.cpp
++    win98find.cpp
+     win98host.cpp
+     travellog.cpp
+     CProgressDialog.cpp
+diff --git a/dll/win32/browseui/browseui.spec b/dll/win32/browseui/browseui.spec
+index 6889852..072712b 100644
+--- a/dll/win32/browseui/browseui.spec
++++ b/dll/win32/browseui/browseui.spec
+@@ -8,6 +8,7 @@
+ @ stdcall Win98StartFolderHost()
+ @ stdcall Win98OpenFolder(wstr long)
+ @ stdcall Win98TakeFolder(ptr long)
++@ stdcall Win98Find(ptr)
+ @ stdcall Win98CreateDesktop(ptr)
+ @ stdcall Win98DesktopMessageLoop(ptr)
+ @ stdcall Win98IsDesktop(ptr)
+diff --git a/dll/win32/browseui/shellbrowser.cpp b/dll/win32/browseui/shellbrowser.cpp
+index a40969d..3479596 100644
+--- a/dll/win32/browseui/shellbrowser.cpp
++++ b/dll/win32/browseui/shellbrowser.cpp
+@@ -20,6 +20,8 @@
+ 
+ #include "precomp.h"
+ 
++#include "win98find.h"
++
+ /* win98view/CDefView.cpp */
+ extern "C" HRESULT WINAPI Win98CreateShellFolderView(const SFV_CREATE *pcsfv, IShellView **ppsv);
+ 
+@@ -2054,6 +2056,12 @@ BOOL CShellBrowser::IsBuiltinBand(CLSID &bandID)
+ 
+ HRESULT CShellBrowser::OnSearch()
+ {
++    if (Win98Mode())
++    {
++        Win98FindFolder(fCurrentDirectoryPIDL);
++        return S_OK;
++    }
++
+     CComPtr<IObjectWithSite>                objectWithSite;
+     CComPtr<IContextMenu>                   contextMenu;
+     CMINVOKECOMMANDINFO                     commandInfo;
+diff --git a/dll/win32/browseui/win98find.cpp b/dll/win32/browseui/win98find.cpp
+new file mode 100644
+index 0000000..ca9c311
+--- /dev/null
++++ b/dll/win32/browseui/win98find.cpp
+@@ -0,0 +1,1368 @@
++/*
++ * Windows 98's "Find: All Files" window. Its dialogs, menu, text and animation
++ * are loaded from Windows 98's shell32.dll; the window behaves as 98's: it starts
++ * without a result list, grows one on the first search, lays itself out around
++ * the Find Now button and stops at ten thousand results.
++ */
++#include "precomp.h"
++#include <uxtheme.h>
++#include "win98res.h"
++#include "win98host.h"
++#include "win98find.h"
++
++/* shell32 98: dialogs */
++#define DLG_FIND        1062
++#define DLG_NAME        1066
++#define DLG_ADVANCED    1067
++#define DLG_DATE        1068
++/* controls */
++#define ID_ANIMATION    106
++#define ID_STATUS       100
++#define ID_TABS         12320
++#define ID_FINDNOW      14080
++#define ID_STOP         14081
++#define ID_NEWSEARCH    14083
++#define ID_BROWSE       12288
++#define ID_LOOKIN       12290
++#define ID_NAMED        14096
++#define ID_SUBFOLDERS   14097
++#define ID_TYPE         14112
++#define ID_CONTAINING   14113
++#define ID_SIZEOP       14114
++#define ID_SIZE         14115
++#define ID_SIZESPIN     14116
++#define ID_ALLDATES     14128
++#define ID_SOMEDATES    14129
++#define ID_DAYS         14130
++#define ID_MONTHS       14131
++#define ID_BETWEEN      14132
++#define ID_DAYCOUNT     14133
++#define ID_DAYSPIN      14134
++#define ID_MONTHCOUNT   14135
++#define ID_MONTHSPIN    14136
++#define ID_FROM         14137
++#define ID_TO           14138
++#define ID_DATEFIELD    14139
++#define ID_RESULTS      14200
++/* menu 303 and what is added to it */
++#define IDM_FOLDER      40960
++#define IDM_CASE        40961
++#define IDM_SAVESEARCH  40963
++#define IDM_CLOSE       40964
++#define IDM_SAVERESULTS 40965
++#define IDM_WHATSTHIS   40967
++#define IDM_SELECTALL   40980
++#define IDM_INVERT      40981
++#define IDM_LARGE       40982 /* then small, list, details */
++
++#define WM_FOUND        (WM_APP + 1) /* lParam: the search; wParam: finished */
++#define MAXIMUM_RESULTS 10000
++
++struct Found
++{
++    CStringW name, folder;
++    FILETIME created, accessed, modified;
++    ULONGLONG size;
++    DWORD attributes;
++};
++
++/* What to look for, and what the searching thread has found. */
++struct Search
++{
++    LONG references;
++    volatile LONG stop;
++    CRITICAL_SECTION lock;
++    CSimpleArray<Found *> waiting;
++    CStringW current;
++    BOOL tooMany, noMemory;
++    HWND window;
++
++    CSimpleArray<CStringW> roots, names, extensions;
++    BOOL subfolders, foldersOnly, typed, caseSensitive;
++    CStringW text;
++    int dateField; /* -1 any; 0 modified, 1 created, 2 last accessed */
++    FILETIME after, before;
++    BOOL sized, atMost;
++    ULONGLONG size;
++
++    Search(HWND owner) : references(1), stop(0), tooMany(FALSE), noMemory(FALSE), window(owner),
++        subfolders(TRUE), foldersOnly(FALSE), typed(FALSE), caseSensitive(FALSE), dateField(-1),
++        sized(FALSE), atMost(FALSE), size(0)
++    {
++        InitializeCriticalSection(&lock);
++    }
++    void Release()
++    {
++        if (!InterlockedDecrement(&references))
++        {
++            for (int i = 0; i < waiting.GetSize(); ++i)
++                delete waiting[i];
++            DeleteCriticalSection(&lock);
++            delete this;
++        }
++    }
++};
++
++static CStringW Text98(UINT id)
++{
++    WCHAR text[300] = L"";
++    LoadStringW(Win98Shell32(), id, text, _countof(text));
++    return CStringW(text);
++}
++
++/* Fills 98's %1 to %4 fields. */
++static CStringW Fill98(UINT id, LPCWSTR one, LPCWSTR two = L"", LPCWSTR three = L"", LPCWSTR four = L"")
++{
++    CStringW format = Text98(id), result;
++    LPCWSTR fields[4] = { one, two, three, four };
++    for (int i = 0; i < format.GetLength(); ++i)
++    {
++        WCHAR next = i + 1 < format.GetLength() ? format[i + 1] : 0;
++        if (format[i] == L'%' && next >= L'1' && next <= L'4')
++        {
++            result += fields[next - L'1'];
++            ++i;
++        }
++        else
++        {
++            result += format[i];
++        }
++    }
++    return result;
++}
++
++static void Split(LPCWSTR list, LPCWSTR separators, CSimpleArray<CStringW> &parts)
++{
++    CStringW part;
++    for (LPCWSTR p = list; ; ++p)
++    {
++        if (!*p || wcschr(separators, *p))
++        {
++            part.Trim();
++            if (!part.IsEmpty())
++                parts.Add(part);
++            part.Empty();
++            if (!*p)
++                break;
++        }
++        else
++        {
++            part += *p;
++        }
++    }
++}
++
++/* --- searching -------------------------------------------------------------- */
++
++static BOOL SameBytes(const BYTE *a, const BYTE *b, size_t length, const BYTE *fold)
++{
++    for (size_t i = 0; i < length; ++i)
++        if (fold[a[i]] != fold[b[i]])
++            return FALSE;
++    return TRUE;
++}
++
++/* Whether the file holds the text, in the system's character set or in UTF-16. */
++static BOOL Contains(Search *search, LPCWSTR path)
++{
++    BYTE fold[256];
++    for (int i = 0; i < 256; ++i)
++    {
++        char c = static_cast<char>(i);
++        if (!search->caseSensitive && i)
++            CharLowerBuffA(&c, 1);
++        fold[i] = static_cast<BYTE>(c);
++    }
++    char narrow[1024];
++    int narrowLength = WideCharToMultiByte(CP_ACP, 0, search->text, search->text.GetLength(), narrow,
++                                           sizeof(narrow), NULL, NULL);
++    const BYTE *wide = reinterpret_cast<const BYTE *>(static_cast<LPCWSTR>(search->text));
++    size_t wideLength = search->text.GetLength() * sizeof(WCHAR);
++    const size_t block = 0x10000, keep = 2048;
++    if (narrowLength <= 0 || wideLength >= keep)
++        return FALSE;
++
++    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                              NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
++    if (file == INVALID_HANDLE_VALUE)
++        return FALSE;
++    CHeapPtr<BYTE> bytes;
++    BOOL found = FALSE;
++    if (bytes.Allocate(keep + block))
++    {
++        size_t held = 0;
++        DWORD read = 0;
++        while (!found && !search->stop && ReadFile(file, bytes + held, block, &read, NULL) && read)
++        {
++            size_t total = held + read;
++            for (size_t i = 0; i < total && !found; ++i)
++            {
++                if (i + narrowLength <= total &&
++                    SameBytes(bytes + i, reinterpret_cast<BYTE *>(narrow), narrowLength, fold))
++                    found = TRUE;
++                else if (i + wideLength <= total && SameBytes(bytes + i, wide, wideLength, fold))
++                    found = TRUE;
++            }
++            held = min(total, keep);
++            MoveMemory(bytes, bytes + total - held, held);
++        }
++    }
++    CloseHandle(file);
++    return found;
++}
++
++static BOOL Matches(Search *search, const CStringW &folder, const WIN32_FIND_DATAW &data)
++{
++    BOOL isFolder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
++    if (search->names.GetSize())
++    {
++        BOOL any = FALSE;
++        for (int i = 0; i < search->names.GetSize() && !any; ++i)
++            any = PathMatchSpecW(data.cFileName, search->names[i]);
++        if (!any)
++            return FALSE;
++    }
++    if (search->foldersOnly && !isFolder)
++        return FALSE;
++    if (search->typed)
++    {
++        LPCWSTR extension = PathFindExtensionW(data.cFileName);
++        BOOL any = FALSE;
++        for (int i = 0; i < search->extensions.GetSize() && !any; ++i)
++            any = !lstrcmpiW(extension, search->extensions[i]);
++        if (!any || isFolder)
++            return FALSE;
++    }
++    if (search->dateField >= 0)
++    {
++        const FILETIME &when = search->dateField == 1 ? data.ftCreationTime :
++            search->dateField == 2 ? data.ftLastAccessTime : data.ftLastWriteTime;
++        if (CompareFileTime(&when, &search->after) < 0 || CompareFileTime(&when, &search->before) > 0)
++            return FALSE;
++    }
++    ULONGLONG size = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
++    if (search->sized && (isFolder || (search->atMost ? size > search->size : size < search->size)))
++        return FALSE;
++    if (!search->text.IsEmpty())
++    {
++        CStringW path = folder + L"\\" + data.cFileName;
++        if (isFolder || !Contains(search, path))
++            return FALSE;
++    }
++    return TRUE;
++}
++
++static DWORD WINAPI SearchThread(LPVOID parameter)
++{
++    Search *search = static_cast<Search *>(parameter);
++    CSimpleArray<CStringW> folders;
++    for (int i = search->roots.GetSize() - 1; i >= 0; --i)
++        folders.Add(search->roots[i]);
++    int count = 0;
++    DWORD posted = GetTickCount();
++    while (folders.GetSize() && !search->stop && !search->tooMany)
++    {
++        CStringW folder = folders[folders.GetSize() - 1];
++        folders.RemoveAt(folders.GetSize() - 1);
++        while (!folder.IsEmpty() && folder[folder.GetLength() - 1] == L'\\')
++            folder = folder.Left(folder.GetLength() - 1);
++        EnterCriticalSection(&search->lock);
++        search->current = folder;
++        LeaveCriticalSection(&search->lock);
++
++        WIN32_FIND_DATAW data;
++        HANDLE handle = FindFirstFileW(folder + L"\\*", &data);
++        if (handle == INVALID_HANDLE_VALUE)
++            continue;
++        CSimpleArray<CStringW> below;
++        do
++        {
++            if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L".."))
++                continue;
++            /* links back into the tree, which 98 did not have, are not followed */
++            if (search->subfolders && (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
++                !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
++                below.Add(folder + L"\\" + data.cFileName);
++            if (Matches(search, folder, data))
++            {
++                Found *found = new Found;
++                if (!found)
++                {
++                    search->noMemory = TRUE;
++                    InterlockedExchange(&search->stop, 1);
++                    break;
++                }
++                found->name = data.cFileName;
++                found->folder = folder.GetLength() == 2 ? folder + L"\\" : folder;
++                found->created = data.ftCreationTime;
++                found->accessed = data.ftLastAccessTime;
++                found->modified = data.ftLastWriteTime;
++                found->size = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
++                found->attributes = data.dwFileAttributes;
++                EnterCriticalSection(&search->lock);
++                search->waiting.Add(found);
++                LeaveCriticalSection(&search->lock);
++                if (++count >= MAXIMUM_RESULTS)
++                    search->tooMany = TRUE;
++            }
++            if (GetTickCount() - posted > 200)
++            {
++                posted = GetTickCount();
++                PostMessageW(search->window, WM_FOUND, FALSE, reinterpret_cast<LPARAM>(search));
++            }
++        } while (!search->stop && !search->tooMany && FindNextFileW(handle, &data));
++        FindClose(handle);
++        for (int i = below.GetSize() - 1; i >= 0; --i)
++            folders.Add(below[i]);
++    }
++    PostMessageW(search->window, WM_FOUND, TRUE, reinterpret_cast<LPARAM>(search));
++    search->Release();
++    return 0;
++}
++
++/* --- the window ------------------------------------------------------------- */
++
++class CFind
++{
++public:
++    CFind(LPCITEMIDLIST start)
++        : fWindow(NULL), fTabs(NULL), fList(NULL), fSearch(NULL), fExpanded(FALSE), fCase(FALSE),
++          fCount(0), fSortColumn(-1), fSortDown(FALSE)
++    {
++        fStart[0] = UNICODE_NULL;
++        if (start && !SHGetPathFromIDListW(start, fStart))
++            fStart[0] = UNICODE_NULL;
++        ZeroMemory(fPages, sizeof(fPages));
++    }
++    ~CFind()
++    {
++        Abandon();
++        ClearResults();
++    }
++
++    static INT_PTR CALLBACK Proc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
++
++private:
++    HWND fWindow, fTabs, fList, fPages[3];
++    Search *fSearch;
++    BOOL fExpanded, fCase;
++    int fCount, fSortColumn;
++    BOOL fSortDown;
++    WCHAR fStart[MAX_PATH];
++    RECT fTabArea, fButton;  /* as the template placed them */
++    int fCollapsed, fMinimumWidth;
++    CSimpleArray<CStringW> fLookIn;   /* folders of each "Look in" entry */
++    CSimpleArray<CStringW> fTypes;    /* extensions of each file type */
++    CComPtr<IContextMenu2> fMenu;
++
++    HWND Page(int page, int id) { return GetDlgItem(fPages[page], id); }
++    void Initialize();
++    void MakePages();
++    void FillLookIn();
++    void FillTypes();
++    void AddLookIn(LPCWSTR text, LPCWSTR folders, LPCWSTR iconPath, int indent);
++    void SetMenuUp();
++    void ShowTab();
++    void EnableDates();
++    void Layout();
++    void Expand();
++    BOOL Criteria(Search *search, CStringW &title);
++    void Start();
++    void Abandon();
++    void Finish(BOOL stopped);
++    void Receive(BOOL finished);
++    void ClearResults();
++    void NewSearch();
++    void Browse();
++    void Insert(Found *found);
++    Found *Item(int index);
++    void Open(int index);
++    void OpenContaining();
++    void ItemMenu(POINT point);
++    void Command(UINT id, UINT code);
++    LRESULT Notify(NMHDR *header);
++    void Sort(int column);
++};
++
++static BOOL CALLBACK Unclassic(HWND window, LPARAM)
++{
++    SetWindowTheme(window, L"", L"");
++    return TRUE;
++}
++
++static RECT ChildRect(HWND parent, HWND child)
++{
++    RECT area;
++    GetWindowRect(child, &area);
++    MapWindowPoints(NULL, parent, reinterpret_cast<POINT *>(&area), 2);
++    return area;
++}
++
++static HWND DialogFrom98(HWND parent, int id, DLGPROC proc, LPARAM parameter)
++{
++    HRSRC resource = FindResourceW(Win98Shell32(), MAKEINTRESOURCEW(id), (LPCWSTR)RT_DIALOG);
++    HGLOBAL data = resource ? LoadResource(Win98Shell32(), resource) : NULL;
++    LPCDLGTEMPLATEW layout = data ? static_cast<LPCDLGTEMPLATEW>(LockResource(data)) : NULL;
++    return layout ? CreateDialogIndirectParamW(_AtlBaseModule.GetModuleInstance(), layout, parent, proc, parameter)
++                  : NULL;
++}
++
++/* A tab page hands what happens on it to the Find window. */
++static INT_PTR CALLBACK PageProc(HWND page, UINT message, WPARAM wParam, LPARAM lParam)
++{
++    if (message == WM_COMMAND || message == WM_NOTIFY)
++    {
++        SendMessageW(GetParent(page), message, wParam, lParam);
++        return TRUE;
++    }
++    return FALSE;
++}
++
++void CFind::MakePages()
++{
++    static const int ids[3] = { DLG_NAME, DLG_DATE, DLG_ADVANCED }; /* 98's order */
++    RECT area = fTabArea;
++    for (int i = 0; i < 3; ++i)
++    {
++        fPages[i] = DialogFrom98(fWindow, ids[i], PageProc, 0);
++        if (!fPages[i])
++            continue;
++        WCHAR title[64] = L"";
++        GetWindowTextW(fPages[i], title, _countof(title));
++        TCITEMW tab = { 0 };
++        tab.mask = TCIF_TEXT;
++        tab.pszText = title;
++        SendMessageW(fTabs, TCM_INSERTITEMW, i, reinterpret_cast<LPARAM>(&tab));
++    }
++    SendMessageW(fTabs, TCM_ADJUSTRECT, FALSE, reinterpret_cast<LPARAM>(&area));
++    for (int i = 0; i < 3; ++i)
++        if (fPages[i])
++            SetWindowPos(fPages[i], HWND_TOP, area.left, area.top, area.right - area.left,
++                         area.bottom - area.top, SWP_NOACTIVATE);
++}
++
++void CFind::AddLookIn(LPCWSTR text, LPCWSTR folders, LPCWSTR iconPath, int indent)
++{
++    HWND box = Page(0, ID_LOOKIN);
++    SHFILEINFOW information = { 0 };
++    SHGetFileInfoW(iconPath, 0, &information, sizeof(information), SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
++    COMBOBOXEXITEMW item = { 0 };
++    item.mask = CBEIF_TEXT | CBEIF_IMAGE | CBEIF_SELECTEDIMAGE | CBEIF_INDENT | CBEIF_LPARAM;
++    item.iItem = -1;
++    item.pszText = const_cast<LPWSTR>(text);
++    item.iImage = item.iSelectedImage = information.iIcon;
++    item.iIndent = indent;
++    item.lParam = fLookIn.GetSize();
++    fLookIn.Add(CStringW(folders));
++    SendMessageW(box, CBEM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
++}
++
++void CFind::FillLookIn()
++{
++    HWND box = Page(0, ID_LOOKIN);
++    SHFILEINFOW information = { 0 };
++    HIMAGELIST icons = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", 0, &information, sizeof(information),
++                                                    SHGFI_SYSICONINDEX | SHGFI_SMALLICON));
++    SendMessageW(box, CBEM_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(icons));
++
++    int selected = -1;
++    if (fStart[0])
++    {
++        selected = fLookIn.GetSize();
++        AddLookIn(fStart, fStart, fStart, 0);
++    }
++    WCHAR path[MAX_PATH];
++    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, path)))
++        AddLookIn(Text98(9100), path, path, 0);
++    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, path)))
++        AddLookIn(Text98(4162), path, path, 0);
++
++    CStringW all, letters;
++    CSimpleArray<CStringW> drives;
++    DWORD present = GetLogicalDrives();
++    for (int i = 0; i < 26; ++i)
++    {
++        WCHAR root[] = { static_cast<WCHAR>(L'A' + i), L':', L'\\', 0 };
++        if (!(present & (1 << i)))
++            continue;
++        drives.Add(CStringW(root));
++        if (GetDriveTypeW(root) == DRIVE_FIXED)
++        {
++            all += root;
++            all += L";";
++            WCHAR name[] = { root[0], L':', 0 };
++            letters += letters.IsEmpty() ? CStringW(name) : CStringW(L",") + name;
++        }
++    }
++    if (selected < 0)
++        selected = fLookIn.GetSize(); /* 98 starts with the local drives */
++    AddLookIn(Fill98(9250, letters), all, all.Left(3), 0);
++    for (int i = 0; i < drives.GetSize(); ++i)
++    {
++        SHFILEINFOW drive = { 0 };
++        SHGetFileInfoW(drives[i], 0, &drive, sizeof(drive), SHGFI_DISPLAYNAME);
++        AddLookIn(drive.szDisplayName[0] ? drive.szDisplayName : static_cast<LPCWSTR>(drives[i]), drives[i],
++                  drives[i], 1);
++    }
++    SendMessageW(box, CB_SETCURSEL, selected, 0);
++}
++
++void CFind::FillTypes()
++{
++    HWND box = Page(2, ID_TYPE);
++    HKEY classes = HKEY_CLASSES_ROOT;
++    CSimpleArray<CStringW> names;
++    WCHAR key[128];
++    for (DWORD i = 0; ; ++i)
++    {
++        DWORD length = _countof(key);
++        if (RegEnumKeyExW(classes, i, key, &length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
++            break;
++        if (key[0] != L'.')
++            continue;
++        WCHAR program[128] = L"";
++        DWORD size = sizeof(program);
++        if (SHGetValueW(classes, key, NULL, NULL, program, &size) != ERROR_SUCCESS || !program[0])
++            continue;
++        SHFILEINFOW information = { 0 };
++        if (!SHGetFileInfoW(key, FILE_ATTRIBUTE_NORMAL, &information, sizeof(information),
++                            SHGFI_USEFILEATTRIBUTES | SHGFI_TYPENAME) || !information.szTypeName[0])
++            continue;
++        int type = 0;
++        while (type < names.GetSize() && names[type].CompareNoCase(information.szTypeName))
++            ++type;
++        if (type == names.GetSize())
++        {
++            names.Add(CStringW(information.szTypeName));
++            fTypes.Add(CStringW(key));
++        }
++        else
++        {
++            fTypes[type] += L";";
++            fTypes[type] += key;
++        }
++    }
++    for (int i = 0; i < names.GetSize(); ++i)
++    {
++        LRESULT at = SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(static_cast<LPCWSTR>(names[i])));
++        SendMessageW(box, CB_SETITEMDATA, at, i);
++    }
++    /* above the sorted types: everything, and folders */
++    CStringW everything = Text98(4142), folder = Text98(4131);
++    SendMessageW(box, CB_INSERTSTRING, 0, reinterpret_cast<LPARAM>(static_cast<LPCWSTR>(everything)));
++    SendMessageW(box, CB_SETITEMDATA, 0, static_cast<LPARAM>(-1));
++    SendMessageW(box, CB_INSERTSTRING, 1, reinterpret_cast<LPARAM>(static_cast<LPCWSTR>(folder)));
++    SendMessageW(box, CB_SETITEMDATA, 1, static_cast<LPARAM>(-2));
++    SendMessageW(box, CB_SETCURSEL, 0, 0);
++}
++
++/* A combo filled from one of 98's lists, such as "Modified;Created;Last accessed". */
++static void FillChoices(HWND box, LPCWSTR list)
++{
++    CSimpleArray<CStringW> choices;
++    Split(list, L";", choices);
++    for (int i = 0; i < choices.GetSize(); ++i)
++        SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(static_cast<LPCWSTR>(choices[i])));
++    SendMessageW(box, CB_SETCURSEL, 0, 0);
++}
++
++/* Menu 303, with the Edit and View commands 98 took from the result list. */
++void CFind::SetMenuUp()
++{
++    HMENU menu = LoadMenuW(Win98Shell32(), MAKEINTRESOURCEW(303));
++    if (!menu)
++        return;
++    HMENU file = GetSubMenu(menu, 0), edit = GetSubMenu(menu, 1), view = GetSubMenu(menu, 2);
++    if (file && !GetMenuItemID(file, 0))
++        DeleteMenu(file, 0, MF_BYPOSITION);
++    if (file)
++        Win98TidySeparators(file);
++    if (edit)
++    {
++        while (DeleteMenu(edit, 0, MF_BYPOSITION))
++            ;
++        AppendMenuW(edit, MF_STRING, IDM_SELECTALL, L"Select &All\tCtrl+A");
++        AppendMenuW(edit, MF_STRING, IDM_INVERT, L"&Invert Selection");
++    }
++    if (view)
++    {
++        while (DeleteMenu(view, 0, MF_BYPOSITION))
++            ;
++        static const LPCWSTR modes[] = { L"Lar&ge Icons", L"S&mall Icons", L"&List", L"&Details" };
++        for (int i = 0; i < 4; ++i)
++            AppendMenuW(view, MF_STRING, IDM_LARGE + i, modes[i]);
++        CheckMenuRadioItem(view, IDM_LARGE, IDM_LARGE + 3, IDM_LARGE + 3, MF_BYCOMMAND);
++    }
++    /* saved searches are not written yet; there is no 98 help file */
++    EnableMenuItem(menu, IDM_SAVESEARCH, MF_BYCOMMAND | MF_GRAYED);
++    EnableMenuItem(menu, IDM_SAVERESULTS, MF_BYCOMMAND | MF_GRAYED);
++    EnableMenuItem(menu, IDM_WHATSTHIS, MF_BYCOMMAND | MF_GRAYED);
++    EnableMenuItem(menu, IDM_FOLDER, MF_BYCOMMAND | MF_GRAYED);
++    SetMenu(fWindow, menu);
++}
++
++void CFind::ShowTab()
++{
++    int tab = static_cast<int>(SendMessageW(fTabs, TCM_GETCURSEL, 0, 0));
++    for (int i = 0; i < 3; ++i)
++        if (fPages[i])
++            ShowWindow(fPages[i], i == tab ? SW_SHOW : SW_HIDE);
++}
++
++void CFind::EnableDates()
++{
++    BOOL some = IsDlgButtonChecked(fPages[1], ID_SOMEDATES) == BST_CHECKED;
++    static const int always[] = { ID_DATEFIELD, ID_BETWEEN, ID_MONTHS, ID_DAYS };
++    for (int i = 0; i < 4; ++i)
++        EnableWindow(Page(1, always[i]), some);
++    BOOL between = some && IsDlgButtonChecked(fPages[1], ID_BETWEEN) == BST_CHECKED;
++    BOOL months = some && IsDlgButtonChecked(fPages[1], ID_MONTHS) == BST_CHECKED;
++    BOOL days = some && IsDlgButtonChecked(fPages[1], ID_DAYS) == BST_CHECKED;
++    EnableWindow(Page(1, ID_FROM), between);
++    EnableWindow(Page(1, ID_TO), between);
++    EnableWindow(Page(1, ID_MONTHCOUNT), months);
++    EnableWindow(Page(1, ID_MONTHSPIN), months);
++    EnableWindow(Page(1, ID_DAYCOUNT), days);
++    EnableWindow(Page(1, ID_DAYSPIN), days);
++}
++
++void CFind::Initialize()
++{
++    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_DATE_CLASSES | ICC_USEREX_CLASSES |
++        ICC_ANIMATE_CLASS | ICC_TAB_CLASSES | ICC_UPDOWN_CLASS | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES };
++    InitCommonControlsEx(&controls);
++    fTabs = GetDlgItem(fWindow, ID_TABS);
++    fTabArea = ChildRect(fWindow, fTabs);
++    fButton = ChildRect(fWindow, GetDlgItem(fWindow, ID_FINDNOW));
++    MakePages();
++    if (!fPages[0] || !fPages[1] || !fPages[2])
++        return;
++    SendDlgItemMessageW(fPages[0], ID_NAMED, CB_LIMITTEXT, MAX_PATH - 1, 0);
++    CheckDlgButton(fPages[0], ID_SUBFOLDERS, BST_CHECKED);
++    FillLookIn();
++    CheckRadioButton(fPages[1], ID_ALLDATES, ID_SOMEDATES, ID_ALLDATES);
++    CheckDlgButton(fPages[1], ID_BETWEEN, BST_CHECKED);
++    FillChoices(Page(1, ID_DATEFIELD), Text98(4188));
++    SendMessageW(Page(1, ID_MONTHSPIN), UDM_SETRANGE32, 1, 999);
++    SendMessageW(Page(1, ID_MONTHSPIN), UDM_SETPOS32, 0, 1);
++    SendMessageW(Page(1, ID_DAYSPIN), UDM_SETRANGE32, 1, 999);
++    SendMessageW(Page(1, ID_DAYSPIN), UDM_SETPOS32, 0, 1);
++    EnableDates();
++    FillTypes();
++    FillChoices(Page(2, ID_SIZEOP), CStringW(Text98(4139)) + L";" + Text98(4140));
++    SendMessageW(Page(2, ID_SIZEOP), CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
++    SendMessageW(Page(2, ID_SIZESPIN), UDM_SETRANGE32, 0, 0x3FFFFF);
++    SetDlgItemTextW(fPages[2], ID_SIZE, L"");
++    EnableWindow(GetDlgItem(fWindow, ID_STOP), FALSE);
++    ShowTab();
++
++    LONG_PTR style = GetWindowLongPtrW(fWindow, GWL_STYLE);
++    SetWindowLongPtrW(fWindow, GWL_STYLE, style | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
++    SetMenuUp();
++    HWND animation = GetDlgItem(fWindow, ID_ANIMATION);
++    SendMessageW(animation, ACM_OPENW, reinterpret_cast<WPARAM>(Win98Shell32()),
++                 reinterpret_cast<LPARAM>(MAKEINTRESOURCEW(151)));
++    ShowWindow(GetDlgItem(fWindow, ID_STATUS), SW_HIDE);
++    SetWindowTextW(fWindow, Fill98(9243, Text98(9246)));
++
++    /* until the first search the window ends under the tabs */
++    RECT frame = { 0, 0, fButton.right + fTabArea.left, fTabArea.bottom + fTabArea.top };
++    AdjustWindowRectEx(&frame, static_cast<DWORD>(GetWindowLongPtrW(fWindow, GWL_STYLE)), TRUE,
++                       static_cast<DWORD>(GetWindowLongPtrW(fWindow, GWL_EXSTYLE)));
++    fMinimumWidth = frame.right - frame.left;
++    fCollapsed = frame.bottom - frame.top;
++    SetWindowPos(fWindow, NULL, 0, 0, fMinimumWidth, fCollapsed, SWP_NOMOVE | SWP_NOZORDER);
++
++    /* 98's Find icon, from the shell32 file beside the Web folder */
++    HICON bigIcon = NULL, littleIcon = NULL;
++    WCHAR library[MAX_PATH];
++    if (Win98WebFolder() && PathCombineW(library, Win98WebFolder(), L"..\\SHELL32.DLL") &&
++        ExtractIconExW(library, 22, &bigIcon, &littleIcon, 1))
++    {
++        SendMessageW(fWindow, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(bigIcon));
++        SendMessageW(fWindow, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(littleIcon));
++    }
++}
++
++/* 98 keeps the buttons at the right, the tabs filling the rest and the results below. */
++void CFind::Layout()
++{
++    if (!fTabs)
++        return;
++    RECT client;
++    GetClientRect(fWindow, &client);
++    int buttonWidth = fButton.right - fButton.left;
++    int tabWidth = max(static_cast<int>(fTabArea.right - fTabArea.left),
++                       static_cast<int>(client.right - fTabArea.left * 3 - buttonWidth));
++    SetWindowPos(fTabs, NULL, 0, 0, tabWidth, fTabArea.bottom - fTabArea.top, SWP_NOMOVE | SWP_NOZORDER);
++    int x = tabWidth + fTabArea.left * 2;
++    static const int buttons[] = { ID_FINDNOW, ID_STOP, ID_NEWSEARCH, ID_ANIMATION };
++    for (int i = 0; i < 4; ++i)
++    {
++        HWND button = GetDlgItem(fWindow, buttons[i]);
++        RECT at = ChildRect(fWindow, button);
++        int left = buttons[i] == ID_ANIMATION ? x + (buttonWidth - (at.right - at.left)) / 2 : x;
++        SetWindowPos(button, NULL, left, at.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
++    }
++    if (!fExpanded)
++        return;
++    HWND status = GetDlgItem(fWindow, ID_STATUS);
++    SendMessageW(status, WM_SIZE, 0, 0);
++    RECT bar = ChildRect(fWindow, status);
++    int top = fTabArea.top + fTabArea.bottom;
++    SetWindowPos(fList, NULL, 0, top, client.right, max(0, static_cast<int>(bar.top - top)), SWP_NOZORDER);
++}
++
++void CFind::Expand()
++{
++    if (fExpanded)
++        return;
++    fExpanded = TRUE;
++    fList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, NULL,
++                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SHAREIMAGELISTS | LVS_SHOWSELALWAYS,
++                            0, 0, 10, 10, fWindow, reinterpret_cast<HMENU>(ID_RESULTS),
++                            _AtlBaseModule.GetModuleInstance(), NULL);
++    if (Win98Hosted())
++        SetWindowTheme(fList, L"", L"");
++    SHFILEINFOW information = { 0 };
++    for (int size = 0; size < 2; ++size)
++        ListView_SetImageList(fList, SHGetFileInfoW(L"C:\\", 0, &information, sizeof(information),
++                              SHGFI_SYSICONINDEX | (size ? SHGFI_SMALLICON : SHGFI_LARGEICON)),
++                              size ? LVSIL_SMALL : LVSIL_NORMAL);
++    static const struct { UINT text; int width; } columns[] =
++        { { 8976, 150 }, { 8977, 200 }, { 8978, 70 }, { 8979, 120 }, { 8980, 110 } };
++    for (int i = 0; i < 5; ++i)
++    {
++        CStringW name = Text98(columns[i].text);
++        LVCOLUMNW column = { 0 };
++        column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
++        column.fmt = i == 2 ? LVCFMT_RIGHT : LVCFMT_LEFT;
++        column.cx = columns[i].width;
++        column.pszText = name.GetBuffer();
++        SendMessageW(fList, LVM_INSERTCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
++        name.ReleaseBuffer();
++    }
++    ShowWindow(GetDlgItem(fWindow, ID_STATUS), SW_SHOW);
++    RECT frame;
++    GetWindowRect(fWindow, &frame);
++    SetWindowPos(fWindow, NULL, 0, 0, max(static_cast<int>(frame.right - frame.left), 600), fCollapsed + 220,
++                 SWP_NOMOVE | SWP_NOZORDER);
++    Layout();
++}
++
++static CStringW ControlText(HWND control)
++{
++    WCHAR text[1024] = L"";
++    GetWindowTextW(control, text, _countof(text));
++    CStringW result(text);
++    result.Trim();
++    return result;
++}
++
++/* Reads the three tabs. FALSE after saying what is wrong. */
++BOOL CFind::Criteria(Search *search, CStringW &title)
++{
++    CStringW named = ControlText(Page(0, ID_NAMED));
++    search->text = ControlText(Page(0, ID_CONTAINING));
++    search->subfolders = IsDlgButtonChecked(fPages[0], ID_SUBFOLDERS) == BST_CHECKED;
++    search->caseSensitive = fCase;
++
++    /* where: the chosen entry, or what was typed instead */
++    HWND box = Page(0, ID_LOOKIN);
++    HWND edit = reinterpret_cast<HWND>(SendMessageW(box, CBEM_GETEDITCONTROL, 0, 0));
++    LRESULT chosen = SendMessageW(box, CB_GETCURSEL, 0, 0);
++    CStringW where = ControlText(edit ? edit : box);
++    if (chosen >= 0 && chosen < fLookIn.GetSize())
++        where = fLookIn[static_cast<int>(chosen)];
++    /* a path in "Named" moves its folder into "Look in", as 98 does */
++    int slash = named.ReverseFind(L'\\');
++    if (slash >= 0)
++    {
++        where = named.Left(slash + 1);
++        named = named.Mid(slash + 1);
++        SetWindowTextW(Page(0, ID_NAMED), named);
++    }
++    Split(where, L";,", search->roots);
++    for (int i = 0; i < search->roots.GetSize(); ++i)
++        if (!PathIsDirectoryW(search->roots[i]))
++        {
++            MessageBoxW(fWindow, Fill98(4135, search->roots[i]), Text98(4134), MB_ICONEXCLAMATION);
++            return FALSE;
++        }
++    if (!search->roots.GetSize())
++        return FALSE;
++
++    CSimpleArray<CStringW> names;
++    Split(named, L";,", names);
++    for (int i = 0; i < names.GetSize(); ++i)
++        search->names.Add(names[i].FindOneOf(L"*?") < 0 ? CStringW(L"*") + names[i] + L"*" : names[i]);
++
++    HWND types = Page(2, ID_TYPE);
++    LRESULT type = SendMessageW(types, CB_GETCURSEL, 0, 0);
++    LRESULT data = type >= 0 ? SendMessageW(types, CB_GETITEMDATA, type, 0) : -1;
++    CStringW typeName;
++    if (data == -2)
++        search->foldersOnly = TRUE;
++    else if (data >= 0 && data < fTypes.GetSize())
++    {
++        search->typed = TRUE;
++        Split(fTypes[static_cast<int>(data)], L";", search->extensions);
++    }
++    if (data != -1)
++        typeName = ControlText(types);
++
++    if (IsDlgButtonChecked(fPages[1], ID_SOMEDATES) == BST_CHECKED)
++    {
++        search->dateField = static_cast<int>(SendMessageW(Page(1, ID_DATEFIELD), CB_GETCURSEL, 0, 0));
++        SYSTEMTIME from, to;
++        FILETIME local;
++        GetLocalTime(&to);
++        if (IsDlgButtonChecked(fPages[1], ID_BETWEEN) == BST_CHECKED)
++        {
++            SendMessageW(Page(1, ID_FROM), DTM_GETSYSTEMTIME, 0, reinterpret_cast<LPARAM>(&from));
++            SendMessageW(Page(1, ID_TO), DTM_GETSYSTEMTIME, 0, reinterpret_cast<LPARAM>(&to));
++        }
++        else
++        {
++            BOOL months = IsDlgButtonChecked(fPages[1], ID_MONTHS) == BST_CHECKED;
++            int count = GetDlgItemInt(fPages[1], months ? ID_MONTHCOUNT : ID_DAYCOUNT, NULL, FALSE);
++            if (!count)
++            {
++                MessageBoxW(fWindow, Text98(4138), Text98(4134), MB_ICONEXCLAMATION);
++                return FALSE;
++            }
++            from = to;
++            if (months)
++            {
++                int month = from.wYear * 12 + from.wMonth - 1 - count;
++                from.wYear = static_cast<WORD>(month / 12);
++                from.wMonth = static_cast<WORD>(month % 12 + 1);
++                from.wDay = min(from.wDay, static_cast<WORD>(28));
++            }
++            else
++            {
++                FILETIME now;
++                SystemTimeToFileTime(&to, &now);
++                ULARGE_INTEGER value = { { now.dwLowDateTime, now.dwHighDateTime } };
++                value.QuadPart -= 864000000000ULL * count;
++                now.dwLowDateTime = value.LowPart;
++                now.dwHighDateTime = value.HighPart;
++                FileTimeToSystemTime(&now, &from);
++            }
++        }
++        from.wHour = from.wMinute = from.wSecond = from.wMilliseconds = 0;
++        to.wHour = 23; to.wMinute = 59; to.wSecond = 59; to.wMilliseconds = 999;
++        SystemTimeToFileTime(&from, &local);
++        LocalFileTimeToFileTime(&local, &search->after);
++        SystemTimeToFileTime(&to, &local);
++        LocalFileTimeToFileTime(&local, &search->before);
++        if (CompareFileTime(&search->after, &search->before) > 0)
++        {
++            MessageBoxW(fWindow, Text98(4138), Text98(4134), MB_ICONEXCLAMATION);
++            return FALSE;
++        }
++    }
++
++    LRESULT size = SendMessageW(Page(2, ID_SIZEOP), CB_GETCURSEL, 0, 0);
++    if (size >= 0 && !ControlText(Page(2, ID_SIZE)).IsEmpty())
++    {
++        search->sized = TRUE;
++        search->atMost = size == 1;
++        CStringW kilobytes = ControlText(Page(2, ID_SIZE));
++        kilobytes.Replace(L",", L"");
++        search->size = static_cast<ULONGLONG>(max(StrToIntW(kilobytes), 0)) * 1024;
++    }
++
++    int kind = (typeName.IsEmpty() ? 0 : 1);
++    BOOL byName = !named.IsEmpty(), byText = !search->text.IsEmpty();
++    UINT format = byText ? (kind ? (byName ? 9242 : 9241) : (byName ? 9240 : 9239))
++                         : (kind ? (byName ? 9238 : 9237) : (byName ? 9236 : 9243));
++    title = Fill98(format, Text98(9246), typeName, named, search->text);
++    return TRUE;
++}
++
++void CFind::Start()
++{
++    Search *search = new Search(fWindow);
++    CStringW title;
++    if (!search || !Criteria(search, title))
++    {
++        if (search)
++            search->Release();
++        return;
++    }
++    Abandon();
++    Expand();
++    ClearResults();
++    SetWindowTextW(fWindow, title);
++    fSearch = search;
++    InterlockedIncrement(&search->references); /* the thread's */
++    HANDLE thread = CreateThread(NULL, 0, SearchThread, search, 0, NULL);
++    if (!thread)
++    {
++        search->Release();
++        Abandon();
++        MessageBoxW(fWindow, Text98(4143), Text98(4134), MB_ICONEXCLAMATION);
++        return;
++    }
++    CloseHandle(thread);
++    EnableWindow(GetDlgItem(fWindow, ID_FINDNOW), FALSE);
++    EnableWindow(GetDlgItem(fWindow, ID_STOP), TRUE);
++    SendDlgItemMessageW(fWindow, ID_ANIMATION, ACM_PLAY, static_cast<WPARAM>(-1), MAKELPARAM(0, -1));
++}
++
++/* Lets the searching thread finish on its own and forgets it. */
++void CFind::Abandon()
++{
++    if (!fSearch)
++        return;
++    InterlockedExchange(&fSearch->stop, 1);
++    fSearch->Release();
++    fSearch = NULL;
++}
++
++void CFind::Finish(BOOL stopped)
++{
++    BOOL tooMany = fSearch && fSearch->tooMany, noMemory = fSearch && fSearch->noMemory;
++    UNREFERENCED_PARAMETER(stopped);
++    Abandon();
++    SendDlgItemMessageW(fWindow, ID_ANIMATION, ACM_STOP, 0, 0);
++    EnableWindow(GetDlgItem(fWindow, ID_FINDNOW), TRUE);
++    EnableWindow(GetDlgItem(fWindow, ID_STOP), FALSE);
++    WCHAR count[96];
++    StringCchPrintfW(count, _countof(count), Text98(9232), fCount);
++    SendDlgItemMessageW(fWindow, ID_STATUS, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(count));
++    WCHAR report[96];
++    StringCchPrintfW(report, _countof(report), L"browseui: find finished with %d items\n", fCount);
++    OutputDebugStringW(report);
++    if (tooMany)
++        MessageBoxW(fWindow, Text98(4125), Text98(4134), MB_ICONINFORMATION);
++    else if (noMemory)
++        MessageBoxW(fWindow, Text98(4143), Text98(4134), MB_ICONEXCLAMATION);
++}
++
++void CFind::Receive(BOOL finished)
++{
++    if (!fSearch)
++        return;
++    CSimpleArray<Found *> found;
++    CStringW current;
++    EnterCriticalSection(&fSearch->lock);
++    for (int i = 0; i < fSearch->waiting.GetSize(); ++i)
++        found.Add(fSearch->waiting[i]);
++    fSearch->waiting.RemoveAll();
++    current = fSearch->current;
++    LeaveCriticalSection(&fSearch->lock);
++    if (found.GetSize())
++    {
++        SendMessageW(fList, WM_SETREDRAW, FALSE, 0);
++        for (int i = 0; i < found.GetSize(); ++i)
++            Insert(found[i]);
++        SendMessageW(fList, WM_SETREDRAW, TRUE, 0);
++    }
++    if (finished)
++    {
++        Finish(FALSE);
++        return;
++    }
++    CStringW searching = Fill98(9234, current);
++    searching.Replace(L"%s", current);
++    SendDlgItemMessageW(fWindow, ID_STATUS, SB_SETTEXTW, 0,
++                        reinterpret_cast<LPARAM>(static_cast<LPCWSTR>(searching)));
++}
++
++void CFind::Insert(Found *found)
++{
++    CStringW path = found->folder;
++    if (path.Right(1) != L"\\")
++        path += L"\\";
++    path += found->name;
++    SHFILEINFOW information = { 0 };
++    LPCWSTR extension = PathFindExtensionW(found->name);
++    /* programs and shortcuts carry their own icons; the rest go by their names */
++    BOOL own = !lstrcmpiW(extension, L".exe") || !lstrcmpiW(extension, L".lnk") || !lstrcmpiW(extension, L".ico");
++    SHGetFileInfoW(path, found->attributes, &information, sizeof(information),
++                   SHGFI_SYSICONINDEX | SHGFI_TYPENAME | (own ? 0 : SHGFI_USEFILEATTRIBUTES));
++    LVITEMW item = { 0 };
++    item.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM;
++    item.iItem = fCount;
++    item.pszText = found->name.GetBuffer();
++    item.iImage = information.iIcon;
++    item.lParam = reinterpret_cast<LPARAM>(found);
++    int at = static_cast<int>(SendMessageW(fList, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item)));
++    found->name.ReleaseBuffer();
++    if (at < 0)
++    {
++        delete found;
++        return;
++    }
++    ++fCount;
++    WCHAR size[48] = L"", date[64] = L"", time[32] = L"";
++    if (!(found->attributes & FILE_ATTRIBUTE_DIRECTORY))
++        StringCchPrintfW(size, _countof(size), L"%I64uKB", (found->size + 1023) / 1024);
++    FILETIME local;
++    SYSTEMTIME when;
++    if (FileTimeToLocalFileTime(&found->modified, &local) && FileTimeToSystemTime(&local, &when))
++    {
++        GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &when, NULL, date, 32);
++        GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &when, NULL, time, _countof(time));
++        StringCchCatW(date, _countof(date), L" ");
++        StringCchCatW(date, _countof(date), time);
++    }
++    LPCWSTR texts[] = { found->folder, size, information.szTypeName, date };
++    for (int column = 1; column < 5; ++column)
++    {
++        LVITEMW cell = { 0 };
++        cell.iSubItem = column;
++        cell.pszText = const_cast<LPWSTR>(texts[column - 1]);
++        SendMessageW(fList, LVM_SETITEMTEXTW, at, reinterpret_cast<LPARAM>(&cell));
++    }
++}
++
++Found *CFind::Item(int index)
++{
++    LVITEMW item = { 0 };
++    item.mask = LVIF_PARAM;
++    item.iItem = index;
++    return fList && SendMessageW(fList, LVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item))
++        ? reinterpret_cast<Found *>(item.lParam) : NULL;
++}
++
++void CFind::ClearResults()
++{
++    if (fList)
++    {
++        for (int i = 0; ; ++i)
++        {
++            Found *found = Item(i);
++            if (!found)
++                break;
++            delete found;
++        }
++        SendMessageW(fList, LVM_DELETEALLITEMS, 0, 0);
++    }
++    fCount = 0;
++}
++
++void CFind::NewSearch()
++{
++    if (MessageBoxW(fWindow, Text98(4141), Text98(4134), MB_OKCANCEL | MB_ICONEXCLAMATION) != IDOK)
++        return;
++    if (fSearch)
++        Finish(TRUE);
++    ClearResults();
++    SetWindowTextW(Page(0, ID_NAMED), L"");
++    SetWindowTextW(Page(0, ID_CONTAINING), L"");
++    CheckRadioButton(fPages[1], ID_ALLDATES, ID_SOMEDATES, ID_ALLDATES);
++    EnableDates();
++    SendMessageW(Page(2, ID_TYPE), CB_SETCURSEL, 0, 0);
++    SendMessageW(Page(2, ID_SIZEOP), CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
++    SetDlgItemTextW(fPages[2], ID_SIZE, L"");
++    SetWindowTextW(fWindow, Fill98(9243, Text98(9246)));
++    SendDlgItemMessageW(fWindow, ID_STATUS, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(L""));
++}
++
++void CFind::Browse()
++{
++    BROWSEINFOW browse = { 0 };
++    CStringW prompt = Text98(9247);
++    WCHAR chosen[MAX_PATH];
++    browse.hwndOwner = fWindow;
++    browse.lpszTitle = prompt;
++    browse.ulFlags = BIF_RETURNONLYFSDIRS;
++    LPITEMIDLIST pidl = SHBrowseForFolderW(&browse);
++    if (pidl && SHGetPathFromIDListW(pidl, chosen))
++    {
++        int at = fLookIn.GetSize();
++        AddLookIn(chosen, chosen, chosen, 0);
++        SendMessageW(Page(0, ID_LOOKIN), CB_SETCURSEL, at, 0);
++    }
++    ILFree(pidl);
++}
++
++static CStringW PathOf(const Found *found)
++{
++    CStringW path = found->folder;
++    if (path.Right(1) != L"\\")
++        path += L"\\";
++    return path + found->name;
++}
++
++void CFind::Open(int index)
++{
++    Found *found = Item(index);
++    if (!found)
++        return;
++    CStringW path = PathOf(found);
++    if (found->attributes & FILE_ATTRIBUTE_DIRECTORY)
++        Win98OpenFolder(path, FALSE);
++    else
++        ShellExecuteW(fWindow, NULL, path, NULL, found->folder, SW_SHOWNORMAL);
++}
++
++void CFind::OpenContaining()
++{
++    Found *found = Item(static_cast<int>(SendMessageW(fList, LVM_GETNEXTITEM, static_cast<WPARAM>(-1),
++                                                      LVNI_SELECTED)));
++    if (!found)
++        return;
++    typedef HRESULT (WINAPI *ShowInFolder)(LPCITEMIDLIST, UINT, LPCITEMIDLIST *, DWORD);
++    ShowInFolder show = reinterpret_cast<ShowInFolder>(
++        GetProcAddress(GetModuleHandleW(L"shell32.dll"), "SHOpenFolderAndSelectItems"));
++    LPITEMIDLIST pidl = ILCreateFromPathW(PathOf(found));
++    if (show && pidl)
++        show(pidl, 0, NULL, 0);
++    ILFree(pidl);
++}
++
++/* The item's own right-click menu, as in the folder windows. */
++void CFind::ItemMenu(POINT point)
++{
++    int index = static_cast<int>(SendMessageW(fList, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
++    Found *found = Item(index);
++    if (!found)
++        return;
++    LPITEMIDLIST pidl = ILCreateFromPathW(PathOf(found));
++    CComPtr<IShellFolder> parent;
++    LPCITEMIDLIST child = NULL;
++    CComPtr<IContextMenu> commands;
++    HMENU menu = CreatePopupMenu();
++    if (menu && pidl && SUCCEEDED(SHBindToParent(pidl, IID_PPV_ARG(IShellFolder, &parent), &child)) &&
++        SUCCEEDED(parent->GetUIObjectOf(fWindow, 1, &child, IID_IContextMenu, NULL,
++                                        reinterpret_cast<void **>(&commands))) &&
++        SUCCEEDED(commands->QueryContextMenu(menu, 0, 1, 0x6FFF, CMF_NORMAL)))
++    {
++        CStringW containing = L"Open Conta&ining Folder";
++        InsertMenuW(menu, 1, MF_BYPOSITION | MF_STRING, IDM_FOLDER, containing);
++        commands->QueryInterface(IID_PPV_ARG(IContextMenu2, &fMenu));
++        UINT chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, fWindow, NULL);
++        fMenu.Release();
++        if (chosen == IDM_FOLDER)
++            OpenContaining();
++        else if (chosen)
++        {
++            CMINVOKECOMMANDINFO invoke = { sizeof(invoke) };
++            invoke.hwnd = fWindow;
++            invoke.lpVerb = MAKEINTRESOURCEA(chosen - 1);
++            invoke.nShow = SW_SHOWNORMAL;
++            commands->InvokeCommand(&invoke);
++        }
++    }
++    if (menu)
++        DestroyMenu(menu);
++    ILFree(pidl);
++}
++
++void CFind::Command(UINT id, UINT code)
++{
++    switch (id)
++    {
++        case ID_FINDNOW:
++        case IDOK:
++            if (IsWindowEnabled(GetDlgItem(fWindow, ID_FINDNOW)))
++                Start();
++            break;
++        case ID_STOP:
++            if (fSearch)
++                Finish(TRUE);
++            break;
++        case ID_NEWSEARCH:
++            NewSearch();
++            break;
++        case ID_BROWSE:
++            Browse();
++            break;
++        case ID_ALLDATES:
++        case ID_SOMEDATES:
++        case ID_BETWEEN:
++        case ID_MONTHS:
++        case ID_DAYS:
++            if (code == BN_CLICKED)
++                EnableDates();
++            break;
++        case IDM_CASE:
++            fCase = !fCase;
++            CheckMenuItem(GetMenu(fWindow), IDM_CASE, MF_BYCOMMAND | (fCase ? MF_CHECKED : MF_UNCHECKED));
++            break;
++        case IDM_FOLDER:
++            OpenContaining();
++            break;
++        case IDM_SELECTALL:
++        case IDM_INVERT:
++            for (int i = 0; fList && i < fCount; ++i)
++            {
++                BOOL selected = SendMessageW(fList, LVM_GETITEMSTATE, i, LVIS_SELECTED) != 0;
++                LVITEMW state = { 0 };
++                state.stateMask = LVIS_SELECTED;
++                state.state = (id == IDM_SELECTALL || !selected) ? LVIS_SELECTED : 0;
++                SendMessageW(fList, LVM_SETITEMSTATE, i, reinterpret_cast<LPARAM>(&state));
++            }
++            break;
++        case IDM_LARGE:
++        case IDM_LARGE + 1:
++        case IDM_LARGE + 2:
++        case IDM_LARGE + 3:
++            if (fList)
++            {
++                static const DWORD styles[] = { LVS_ICON, LVS_SMALLICON, LVS_LIST, LVS_REPORT };
++                LONG_PTR style = GetWindowLongPtrW(fList, GWL_STYLE) & ~LVS_TYPEMASK;
++                SetWindowLongPtrW(fList, GWL_STYLE, style | styles[id - IDM_LARGE]);
++                CheckMenuRadioItem(GetMenu(fWindow), IDM_LARGE, IDM_LARGE + 3, id, MF_BYCOMMAND);
++            }
++            break;
++        case IDM_CLOSE:
++        case IDCANCEL:
++            EndDialog(fWindow, 0);
++            break;
++    }
++}
++
++struct SortBy { int column; BOOL down; };
++
++static int CALLBACK CompareFound(LPARAM left, LPARAM right, LPARAM parameter)
++{
++    const Found *a = reinterpret_cast<const Found *>(left), *b = reinterpret_cast<const Found *>(right);
++    const SortBy *by = reinterpret_cast<const SortBy *>(parameter);
++    int result;
++    switch (by->column)
++    {
++        case 1: result = a->folder.CompareNoCase(b->folder); break;
++        case 2: result = a->size < b->size ? -1 : a->size > b->size; break;
++        case 3: result = lstrcmpiW(PathFindExtensionW(a->name), PathFindExtensionW(b->name)); break;
++        case 4: result = CompareFileTime(&a->modified, &b->modified); break;
++        default: result = StrCmpLogicalW(a->name, b->name); break;
++    }
++    return by->down ? -result : result;
++}
++
++void CFind::Sort(int column)
++{
++    fSortDown = column == fSortColumn && !fSortDown;
++    fSortColumn = column;
++    SortBy by = { column, fSortDown };
++    SendMessageW(fList, LVM_SORTITEMS, reinterpret_cast<WPARAM>(&by), reinterpret_cast<LPARAM>(CompareFound));
++}
++
++LRESULT CFind::Notify(NMHDR *header)
++{
++    if (header->hwndFrom == fTabs && header->code == TCN_SELCHANGE)
++        ShowTab();
++    else if (fList && header->hwndFrom == fList)
++    {
++        NMLISTVIEW *list = reinterpret_cast<NMLISTVIEW *>(header);
++        if (header->code == NM_DBLCLK)
++            Open(list->iItem);
++        else if (header->code == LVN_COLUMNCLICK)
++            Sort(list->iSubItem);
++        else if (header->code == NM_RCLICK)
++        {
++            POINT point;
++            GetCursorPos(&point);
++            ItemMenu(point);
++        }
++        else if (header->code == LVN_ITEMCHANGED)
++            EnableMenuItem(GetMenu(fWindow), IDM_FOLDER, MF_BYCOMMAND |
++                           (SendMessageW(fList, LVM_GETSELECTEDCOUNT, 0, 0) ? MF_ENABLED : MF_GRAYED));
++    }
++    return 0;
++}
++
++INT_PTR CALLBACK CFind::Proc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
++{
++    CFind *self = reinterpret_cast<CFind *>(GetWindowLongPtrW(window, DWLP_USER));
++    if (message == WM_INITDIALOG)
++    {
++        self = reinterpret_cast<CFind *>(lParam);
++        SetWindowLongPtrW(window, DWLP_USER, lParam);
++        self->fWindow = window;
++        self->Initialize();
++        if (Win98Hosted())
++            EnumChildWindows(window, Unclassic, 0);
++        Win98ClassicFrame(window);
++        OutputDebugStringW(L"browseui: the Windows 98 Find window is open\n");
++        SetForegroundWindow(window);
++        SetFocus(self->Page(0, ID_NAMED));
++        return FALSE;
++    }
++    if (!self)
++        return FALSE;
++    switch (message)
++    {
++        case WM_COMMAND:
++            self->Command(LOWORD(wParam), HIWORD(wParam));
++            return TRUE;
++        case WM_NOTIFY:
++            self->Notify(reinterpret_cast<NMHDR *>(lParam));
++            return FALSE;
++        case WM_SIZE:
++            if (wParam != SIZE_MINIMIZED)
++                self->Layout();
++            return TRUE;
++        case WM_GETMINMAXINFO:
++        {
++            MINMAXINFO *limits = reinterpret_cast<MINMAXINFO *>(lParam);
++            if (self->fCollapsed)
++            {
++                limits->ptMinTrackSize.x = self->fMinimumWidth;
++                limits->ptMinTrackSize.y = self->fCollapsed;
++                if (!self->fExpanded)
++                    limits->ptMaxTrackSize.y = limits->ptMaxSize.y = self->fCollapsed;
++            }
++            return TRUE;
++        }
++        case WM_FOUND:
++            if (reinterpret_cast<Search *>(lParam) == self->fSearch)
++                self->Receive(static_cast<BOOL>(wParam));
++            return TRUE;
++        case WM_INITMENUPOPUP:
++        case WM_DRAWITEM:
++        case WM_MEASUREITEM:
++            if (self->fMenu)
++                self->fMenu->HandleMenuMsg(message, wParam, lParam);
++            return FALSE;
++        case WM_DESTROY:
++            self->Abandon();
++            self->ClearResults();
++            self->fList = NULL;
++            return FALSE;
++    }
++    return FALSE;
++}
++
++static DWORD WINAPI FindThread(LPVOID parameter)
++{
++    CFind *find = static_cast<CFind *>(parameter);
++    OleInitialize(NULL);
++    ULONG_PTR context = Win98EnterContext();
++    HRSRC resource = FindResourceW(Win98Shell32(), MAKEINTRESOURCEW(DLG_FIND), (LPCWSTR)RT_DIALOG);
++    HGLOBAL data = resource ? LoadResource(Win98Shell32(), resource) : NULL;
++    LPCDLGTEMPLATEW layout = data ? static_cast<LPCDLGTEMPLATEW>(LockResource(data)) : NULL;
++    if (layout)
++        DialogBoxIndirectParamW(_AtlBaseModule.GetModuleInstance(), layout, NULL, CFind::Proc,
++                                reinterpret_cast<LPARAM>(find));
++    delete find;
++    Win98LeaveContext(context);
++    OleUninitialize();
++    return 0;
++}
++
++void Win98FindFolder(LPCITEMIDLIST folder)
++{
++    if (!Win98Mode() || !Win98Shell32())
++        return;
++    CFind *find = new CFind(folder);
++    HANDLE thread = find ? CreateThread(NULL, 0, FindThread, find, 0, NULL) : NULL;
++    if (thread)
++        CloseHandle(thread);
++    else
++        delete find;
++}
++
++/* Exported: Windows' Find, asked for by anything in the shell's process. */
++extern "C" HRESULT WINAPI Win98Find(LPCITEMIDLIST folder)
++{
++    if (!Win98Mode() || !Win98Shell32())
++        return S_FALSE;
++    Win98FindFolder(folder);
++    return S_OK;
++}
+diff --git a/dll/win32/browseui/win98find.h b/dll/win32/browseui/win98find.h
+new file mode 100644
+index 0000000..5059edb
+--- /dev/null
++++ b/dll/win32/browseui/win98find.h
+@@ -0,0 +1,7 @@
++/* Windows 98's "Find: All Files" window. */
++#pragma once
++
++/* Opens the window on its own thread, looking in folder, or in the local drives. */
++void Win98FindFolder(LPCITEMIDLIST folder);
++/* Exported: the same for the shell's hook on Windows' Find. S_OK when taken. */
++extern "C" HRESULT WINAPI Win98Find(LPCITEMIDLIST folder);
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index 7c4b64c..a59f170 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -248,21 +248,56 @@ static void RemoveOwnCommand(LPCWSTR verbKey)
+         SHDeleteKeyW(HKEY_CURRENT_USER, verbKey);
+ }
+ 
++/* Whether ExplorerEx has prepared its hook on Windows' folder windows. */
++static BOOL FolderHookPrepared()
++{
++    WCHAR path[MAX_PATH];
++    if (!GetModuleFileNameW(_AtlBaseModule.GetModuleInstance(), path, _countof(path)))
++        return FALSE;
++    PathRemoveFileSpecW(path); /* FolderWindows */
++    PathRemoveFileSpecW(path); /* ExplorerEx */
++    return PathAppendW(path, L"folder-frame-hook.bin") && PathFileExistsW(path);
++}
++
++/* With the hook, Windows opens folders its own way and they arrive here: nothing
++   redirects the open commands, and earlier redirections are taken away. */
++static void RemoveRedirects()
++{
++    static const LPCWSTR keys[] =
++    {
++        L"Software\\Classes\\Folder\\shell\\open", L"Software\\Classes\\Folder\\shell\\explore",
++        L"Software\\Classes\\Folder\\shell\\opennewwindow",
++        L"Software\\Classes\\CLSID\\" OPEN_ID, L"Software\\Classes\\CLSID\\" EXPLORE_ID
++    };
++    for (int i = 0; i < (int)_countof(keys); ++i)
++        SHDeleteKeyW(HKEY_CURRENT_USER, keys[i]);
++}
++
+ static void RegisterShell()
+ {
+     WCHAR key[300];
+-    static const LPCWSTR server = L"%SystemRoot%\\explorer.exe";
+ 
+-    /* The COM classes. As for Explorer's own folder classes, the server is
+-       explorer.exe: the shell registers them while it runs. */
+-    Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" OPEN_ID, NULL, L"Folder window (open)");
+-    Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" OPEN_ID L"\\LocalServer32", NULL, server, REG_EXPAND_SZ);
+-    Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" EXPLORE_ID, NULL, L"Folder window (explore)");
+-    Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" EXPLORE_ID L"\\LocalServer32", NULL, server, REG_EXPAND_SZ);
++    const BOOL redirect = !FolderHookPrepared();
++    if (!redirect)
++    {
++        OutputDebugStringW(L"browseui: folders arrive through the hook; no open command is redirected\n");
++        RemoveRedirects();
++    }
++
++    if (redirect)
++    {
++        static const LPCWSTR server = L"%SystemRoot%\\explorer.exe";
++        /* The COM classes. As for Explorer's own folder classes, the server is
++           explorer.exe: the shell registers them while it runs. */
++        Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" OPEN_ID, NULL, L"Folder window (open)");
++        Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" OPEN_ID L"\\LocalServer32", NULL, server, REG_EXPAND_SZ);
++        Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" EXPLORE_ID, NULL, L"Folder window (explore)");
++        Put(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" EXPLORE_ID L"\\LocalServer32", NULL, server, REG_EXPAND_SZ);
++    }
+ 
+     static const struct { LPCWSTR verb, id; } verbs[] =
+         { { L"open", OPEN_ID }, { L"opennewwindow", OPEN_ID }, { L"explore", EXPLORE_ID } };
+-    for (int i = 0; i < (int)_countof(verbs); ++i)
++    for (int i = 0; redirect && i < (int)_countof(verbs); ++i)
+     {
+         StringCchPrintfW(key, _countof(key), L"Software\\Classes\\Folder\\shell\\%s\\command", verbs[i].verb);
+         SHDeleteValueW(HKEY_CURRENT_USER, key, NULL);
+diff --git a/dll/win32/browseui/win98res.cpp b/dll/win32/browseui/win98res.cpp
+index f00f541..5422cb4 100644
+--- a/dll/win32/browseui/win98res.cpp
++++ b/dll/win32/browseui/win98res.cpp
+@@ -137,7 +137,7 @@ HMENU Win98LoadFolderMenu()
+ 
+     /* Go entries for programs this browser cannot start yet are shown unavailable. */
+     static const UINT unavailable[] =
+-        { 0xA128, 0xA126, 0xA12A, 0xA12B, 0xA341, 0xA342, 0xA343, 0xA344, 0xA345, 0xA346 };
++        { 0xA128, 0xA342, 0xA343, 0xA344, 0xA345, 0xA346 }; /* channels and Outlook's folders */
+     for (UINT i = 0; i < _countof(unavailable); ++i)
+         EnableMenuItem(menu, unavailable[i], MF_BYCOMMAND | MF_GRAYED);
+ 
+diff --git a/dll/win32/browseui/win98shell.cpp b/dll/win32/browseui/win98shell.cpp
+index fcde276..4b5f9b7 100644
+--- a/dll/win32/browseui/win98shell.cpp
++++ b/dll/win32/browseui/win98shell.cpp
+@@ -584,8 +584,36 @@ void CWin98Window::FolderProperties()
+         OutputDebugStringW(L"browseui: the folder's properties could not be shown\n");
+ }
+ 
++/* 98's Go entries that start other programs. */
++static BOOL GoElsewhere(HWND window, UINT id)
++{
++    static const struct { UINT id; LPCWSTR value; LPCWSTR otherwise; } places[] =
++    {
++        { 0xA125, L"Start Page", L"https://www.msn.com/" },   /* Home Page */
++        { 0xA126, L"Search Page", L"https://www.bing.com/" }, /* Search the Web */
++        { 0xA12A, NULL, L"mailto:" },                         /* Mail */
++        { 0xA12B, NULL, L"news:" },                           /* News */
++        { 0xA341, NULL, L"wab.exe" }                          /* Address Book */
++    };
++    for (int i = 0; i < (int)_countof(places); ++i)
++    {
++        if (places[i].id != id)
++            continue;
++        WCHAR target[2048] = L"";
++        DWORD size = sizeof(target) - sizeof(WCHAR);
++        if (!places[i].value || SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Internet Explorer\\Main",
++                places[i].value, NULL, target, &size) != ERROR_SUCCESS || StrCmpNIW(target, L"http", 4))
++            StringCchCopyW(target, _countof(target), places[i].otherwise);
++        ShellExecuteW(window, NULL, target, NULL, NULL, SW_SHOWNORMAL);
++        return TRUE;
++    }
++    return FALSE;
++}
++
+ BOOL CWin98Window::Command(UINT id)
+ {
++    if (Win98Mode() && GoElsewhere(fFrame, id))
++        return TRUE;
+     if (!Win98Mode() || !fView)
+         return FALSE;
+     if (id >= ID_NEW_FIRST && id <= ID_NEW_LAST)
+diff --git a/dll/win32/browseui/win98view/CDesktopBrowser.cpp b/dll/win32/browseui/win98view/CDesktopBrowser.cpp
+index 6809134..0e9aae9 100644
+--- a/dll/win32/browseui/win98view/CDesktopBrowser.cpp
++++ b/dll/win32/browseui/win98view/CDesktopBrowser.cpp
+@@ -422,6 +422,8 @@ LRESULT CDesktopBrowser::OnCommand(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
+ 
+ LRESULT CDesktopBrowser::OnEraseBkgnd(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+ {
++    if (Win98PaintDesktop(m_hWnd, (HDC)wParam))
++        return TRUE;
+     return (LRESULT)PaintDesktop((HDC)wParam);
+ }
+ 
+@@ -448,6 +450,9 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
+     }
+     SHSettingsChanged((LPCVOID)wParam, (PCWSTR)lParam); // Invalidate cached restrictions
+ 
++    if (uMsg == WM_SYSCOLORCHANGE || wParam == SPI_SETDESKWALLPAPER)
++        Win98WallpaperChanged(m_hWnd);
++
+     if (m_hWndShellView)
+     {
+         /* Forward the message */
+diff --git a/dll/win32/browseui/win98view/shim.cpp b/dll/win32/browseui/win98view/shim.cpp
+index 9ac8c96..697d372 100644
+--- a/dll/win32/browseui/win98view/shim.cpp
++++ b/dll/win32/browseui/win98view/shim.cpp
+@@ -193,3 +193,35 @@ void Win98EnumItems_Add(IEnumIDList *items, LPCITEMIDLIST pidl)
+     if (copy)
+         static_cast<CItemList *>(items)->m_items.Add(copy);
+ }
++
++/*
++ * Shell functions newer than the import library knows: taken from Windows'
++ * shell32 when first used.
++ */
++template <typename Function> static Function FromShell32(const char *name)
++{
++    return reinterpret_cast<Function>(GetProcAddress(GetModuleHandleW(L"shell32.dll"), name));
++}
++
++extern "C" HRESULT WINAPI SHCreateItemFromIDList(PCIDLIST_ABSOLUTE pidl, REFIID riid, void **ppv)
++{
++    typedef HRESULT (WINAPI *Function)(PCIDLIST_ABSOLUTE, REFIID, void **);
++    Function function = FromShell32<Function>("SHCreateItemFromIDList");
++    return function ? function(pidl, riid, ppv) : E_NOTIMPL;
++}
++
++extern "C" HRESULT WINAPI SHCreateShellItemArray(PCIDLIST_ABSOLUTE parent, IShellFolder *folder, UINT count,
++                                                 PCUITEMID_CHILD_ARRAY items, IShellItemArray **array)
++{
++    typedef HRESULT (WINAPI *Function)(PCIDLIST_ABSOLUTE, IShellFolder *, UINT, PCUITEMID_CHILD_ARRAY,
++                                       IShellItemArray **);
++    Function function = FromShell32<Function>("SHCreateShellItemArray");
++    return function ? function(parent, folder, count, items, array) : E_NOTIMPL;
++}
++
++extern "C" HRESULT WINAPI SHCreateShellItemArrayFromShellItem(IShellItem *item, REFIID riid, void **ppv)
++{
++    typedef HRESULT (WINAPI *Function)(IShellItem *, REFIID, void **);
++    Function function = FromShell32<Function>("SHCreateShellItemArrayFromShellItem");
++    return function ? function(item, riid, ppv) : E_NOTIMPL;
++}
+diff --git a/dll/win32/browseui/win98view/shim.h b/dll/win32/browseui/win98view/shim.h
+index 1bb11de..c2b7925 100644
+--- a/dll/win32/browseui/win98view/shim.h
++++ b/dll/win32/browseui/win98view/shim.h
+@@ -77,3 +77,6 @@ void Win98EnumItems_Add(IEnumIDList *items, LPCITEMIDLIST pidl);
+ /* CDefView.cpp: this view, for any shell folder. */
+ extern "C" HRESULT WINAPI Win98CreateShellFolderView(const SFV_CREATE *pcsfv, IShellView **ppsv);
+ HRESULT CDefViewBckgrndMenu_CreateInstance(IShellFolder *psf, REFIID riid, void **ppv);
++/* win98web.cpp: the desktop's background, a web page as 98's Active Desktop. */
++BOOL Win98PaintDesktop(HWND desktop, HDC dc);
++void Win98WallpaperChanged(HWND desktop);
+diff --git a/dll/win32/browseui/win98web.cpp b/dll/win32/browseui/win98web.cpp
+index 020736c..ea8b4e8 100644
+--- a/dll/win32/browseui/win98web.cpp
++++ b/dll/win32/browseui/win98web.cpp
+@@ -1377,3 +1377,236 @@ void CWin98WebView::SelectionChanged()
+         if (fControls[i])
+             fControls[i]->FireSelectionChanged();
+ }
++
++/* --- the Active Desktop ----------------------------------------------------- */
++
++/*
++ * The desktop's background as a web page, as Windows 98's Active Desktop made it:
++ * an HTML wallpaper is that page; a picture is placed by a page written for it.
++ * The page is shown off the screen, drawn once into a bitmap, and the desktop
++ * paints that bitmap behind its icons.
++ */
++#define WALL_CLASS L"Ros98ActiveDesktop"
++
++static struct
++{
++    HWND desktop, host;
++    HBITMAP picture;
++    CComPtr<IOleObject> *browser;
++    SIZE size;
++    BOOL tried;
++    int waited;
++} wall;
++
++static void WallFinished()
++{
++    if (wall.host)
++        KillTimer(wall.host, 1);
++    if (wall.browser)
++    {
++        if (*wall.browser)
++        {
++            (*wall.browser)->Close(OLECLOSE_NOSAVE);
++            (*wall.browser)->SetClientSite(NULL);
++        }
++        delete wall.browser;
++        wall.browser = NULL;
++    }
++    if (wall.host)
++    {
++        HWND host = wall.host;
++        wall.host = NULL;
++        DestroyWindow(host);
++    }
++}
++
++static void WallDraw()
++{
++    HDC screen = GetDC(NULL);
++    HDC memory = CreateCompatibleDC(screen);
++    HBITMAP picture = CreateCompatibleBitmap(screen, wall.size.cx, wall.size.cy);
++    ReleaseDC(NULL, screen);
++    HGDIOBJ old = SelectObject(memory, picture);
++    RECT all = { 0, 0, wall.size.cx, wall.size.cy };
++    FillRect(memory, &all, GetSysColorBrush(COLOR_DESKTOP));
++    HRESULT hr = OleDraw(*wall.browser, DVASPECT_CONTENT, memory, &all);
++    SelectObject(memory, old);
++    DeleteDC(memory);
++    WCHAR report[96];
++    StringCchPrintfW(report, _countof(report), L"browseui: Active Desktop page drawn 0x%08lx\n", hr);
++    OutputDebugStringW(report);
++    if (FAILED(hr))
++    {
++        DeleteObject(picture);
++        return;
++    }
++    if (wall.picture)
++        DeleteObject(wall.picture);
++    wall.picture = picture;
++    RedrawWindow(wall.desktop, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
++}
++
++static LRESULT CALLBACK WallProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
++{
++    if (message == WM_TIMER && wall.browser)
++    {
++        CComPtr<IWebBrowser2> browser;
++        READYSTATE state = READYSTATE_UNINITIALIZED;
++        if (SUCCEEDED((*wall.browser)->QueryInterface(IID_98_IWebBrowser2, reinterpret_cast<void **>(&browser))))
++            browser->get_ReadyState(&state);
++        /* give the pictures a moment after the page says it is complete */
++        if ((state == READYSTATE_COMPLETE && ++wall.waited >= 3) || ++wall.waited > 60)
++        {
++            WallDraw();
++            WallFinished();
++        }
++        return 0;
++    }
++    return DefWindowProcW(window, message, wParam, lParam);
++}
++
++/* The page for the chosen wallpaper; FALSE when there is none. */
++static BOOL WallPage(LPWSTR page)
++{
++    WCHAR picture[MAX_PATH] = L"", style[8] = L"0", tile[8] = L"0";
++    DWORD size = sizeof(picture) - sizeof(WCHAR);
++    SHGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper", NULL, picture, &size);
++    size = sizeof(style) - sizeof(WCHAR);
++    SHGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallpaperStyle", NULL, style, &size);
++    size = sizeof(tile) - sizeof(WCHAR);
++    SHGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"TileWallpaper", NULL, tile, &size);
++    if (!picture[0] || !PathFileExistsW(picture))
++        return FALSE;
++    LPCWSTR extension = PathFindExtensionW(picture);
++    if (!lstrcmpiW(extension, L".htm") || !lstrcmpiW(extension, L".html"))
++    {
++        StringCchCopyW(page, MAX_PATH, picture);
++        return TRUE;
++    }
++    CStringW address(picture);
++    address.Replace(L'\\', L'/');
++    address.Replace(L"'", L"%27");
++    COLORREF colour = GetSysColor(COLOR_DESKTOP);
++    CStringW text;
++    text.Format(L"<html><body scroll=no style=\"margin:0; overflow:hidden; background:#%02x%02x%02x",
++                GetRValue(colour), GetGValue(colour), GetBValue(colour));
++    if (!lstrcmpW(tile, L"1"))
++        text += L" url('file:///" + address + L"') repeat\"></body></html>";
++    else
++    {
++        text += L"\"><table width=100% height=100% border=0 cellpadding=0 cellspacing=0><tr>"
++                L"<td align=center valign=middle><img id=picture src=\"file:///" + address + L"\"";
++        if (!lstrcmpW(style, L"2"))
++            text += L" width=100% height=100%";
++        text += L"></td></tr></table>";
++        /* fit (6) and fill (10) keep the picture's shape */
++        if (!lstrcmpW(style, L"6") || !lstrcmpW(style, L"10"))
++        {
++            text += L"<script>window.onload=function(){var p=document.all.picture,w=document.body.clientWidth,"
++                    L"h=document.body.clientHeight,a=w/p.width,b=h/p.height,k=Math.";
++            text += lstrcmpW(style, L"6") ? L"max" : L"min";
++            text += L"(a,b),x=p.width*k,y=p.height*k;p.style.position='absolute';p.style.width=x+'px';"
++                    L"p.style.height=y+'px';p.style.left=(w-x)/2+'px';p.style.top=(h-y)/2+'px';}</script>";
++        }
++        text += L"</body></html>";
++    }
++    WCHAR directory[MAX_PATH];
++    if (!GetTempPathW(_countof(directory), directory) ||
++        FAILED(StringCchCatW(directory, _countof(directory), L"ros98web")))
++        return FALSE;
++    CreateDirectoryW(directory, NULL);
++    StringCchPrintfW(page, MAX_PATH, L"%s\\desktop-%lu.htm", directory, GetCurrentProcessId());
++    HANDLE file = CreateFileW(page, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
++    if (file == INVALID_HANDLE_VALUE)
++        return FALSE;
++    const WCHAR mark = 0xFEFF;
++    DWORD written;
++    BOOL ok = WriteFile(file, &mark, sizeof(mark), &written, NULL) &&
++              WriteFile(file, (LPCWSTR)text, text.GetLength() * sizeof(WCHAR), &written, NULL);
++    CloseHandle(file);
++    return ok;
++}
++
++static void WallStart()
++{
++    WCHAR page[MAX_PATH];
++    WallFinished();
++    wall.tried = TRUE;
++    if (!WallPage(page))
++        return;
++    static BOOL registered = FALSE;
++    if (!registered)
++    {
++        WNDCLASSW info = { 0 };
++        info.hInstance = _AtlBaseModule.GetModuleInstance();
++        info.lpfnWndProc = WallProc;
++        info.lpszClassName = WALL_CLASS;
++        registered = RegisterClassW(&info) != 0;
++    }
++    wall.host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WALL_CLASS, NULL, WS_POPUP,
++                                -32000, -32000, wall.size.cx, wall.size.cy, NULL, NULL,
++                                _AtlBaseModule.GetModuleInstance(), NULL);
++    if (!wall.host)
++        return;
++    wall.browser = new CComPtr<IOleObject>;
++    CComPtr<CWin98WebSite> site;
++    site.Attach(new CWin98WebSite(wall.host, wall.host, page));
++    RECT client = { 0, 0, wall.size.cx, wall.size.cy };
++    CComPtr<IWebBrowser2> browser;
++    if (!wall.browser || !site ||
++        FAILED(CoCreateInstance(CLSID_98_WebBrowser, NULL, CLSCTX_INPROC_SERVER,
++                                IID_PPV_ARG(IOleObject, &wall.browser->p))) ||
++        FAILED((*wall.browser)->SetClientSite(site)) ||
++        FAILED((*wall.browser)->DoVerb(OLEIVERB_INPLACEACTIVATE, NULL, site, 0, wall.host, &client)) ||
++        FAILED((*wall.browser)->QueryInterface(IID_98_IWebBrowser2, reinterpret_cast<void **>(&browser))))
++    {
++        OutputDebugStringW(L"browseui: the Active Desktop page could not be hosted\n");
++        WallFinished();
++        return;
++    }
++    browser->put_Silent(VARIANT_TRUE);
++    CComBSTR address(page);
++    VARIANT empty;
++    VariantInit(&empty);
++    browser->Navigate(address, &empty, &empty, &empty, &empty);
++    wall.waited = 0;
++    SetTimer(wall.host, 1, 200, NULL);
++}
++
++/* The desktop's background. FALSE: nothing to show yet, paint as before. */
++BOOL Win98PaintDesktop(HWND desktop, HDC dc)
++{
++    if (!Win98Mode())
++        return FALSE;
++    RECT client;
++    GetClientRect(desktop, &client);
++    if (client.right <= 0 || client.bottom <= 0)
++        return FALSE;
++    if (!wall.tried || wall.size.cx != client.right || wall.size.cy != client.bottom)
++    {
++        wall.desktop = desktop;
++        wall.size.cx = client.right;
++        wall.size.cy = client.bottom;
++        WallStart();
++    }
++    if (!wall.picture)
++        return FALSE;
++    HDC memory = CreateCompatibleDC(dc);
++    HGDIOBJ old = SelectObject(memory, wall.picture);
++    BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
++    SelectObject(memory, old);
++    DeleteDC(memory);
++    return TRUE;
++}
++
++/* The wallpaper or the colours have changed. */
++void Win98WallpaperChanged(HWND desktop)
++{
++    WallFinished();
++    if (wall.picture)
++        DeleteObject(wall.picture);
++    wall.picture = NULL;
++    wall.tried = FALSE;
++    InvalidateRect(desktop, NULL, TRUE);
++}
++

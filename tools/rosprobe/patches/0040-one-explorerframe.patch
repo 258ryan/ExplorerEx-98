@@ -1,0 +1,449 @@
+diff --git a/dll/win32/browseui/CMakeLists.txt b/dll/win32/browseui/CMakeLists.txt
+index a7ca6432..c6cb0f42 100644
+--- a/dll/win32/browseui/CMakeLists.txt
++++ b/dll/win32/browseui/CMakeLists.txt
+@@ -39,6 +39,7 @@ list(APPEND SOURCE
+     win98web.cpp
+     win98find.cpp
+     win98host.cpp
++    win98frame.cpp
+     win98options.cpp
+     win98reg.cpp
+     win98active.cpp
+diff --git a/dll/win32/browseui/browseui.cpp b/dll/win32/browseui/browseui.cpp
+index 80812ba7..63823b44 100644
+--- a/dll/win32/browseui/browseui.cpp
++++ b/dll/win32/browseui/browseui.cpp
+@@ -188,17 +188,25 @@ STDAPI_(BOOL) DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID fImpLoad)
+  */
+ STDAPI DllCanUnloadNow()
+ {
++    /* As ExplorerFrame.dll it hands out Windows' objects too: never unloaded. */
++    if (Win98IsExplorerFrame())
++        return S_FALSE;
+     return gModule.DllCanUnloadNow();
+ }
+ 
+ /***********************************************************************
+  *              DllGetClassObject (BROWSEUI.@)
+  */
+-STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
++static HRESULT OwnClassObject(REFCLSID rclsid, REFIID riid, void **ppv)
+ {
+     return gModule.DllGetClassObject(rclsid, riid, ppv);
+ }
+ 
++STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
++{
++    return Win98FrameClassObject(rclsid, riid, ppv, OwnClassObject);
++}
++
+ /***********************************************************************
+  *              DllRegisterServer (BROWSEUI.@)
+  */
+diff --git a/dll/win32/browseui/browseui.rc b/dll/win32/browseui/browseui.rc
+index ed9dbe5a..fa32a306 100644
+--- a/dll/win32/browseui/browseui.rc
++++ b/dll/win32/browseui/browseui.rc
+@@ -55,6 +55,9 @@ IDR_USERASSIST REGISTRY "res/userassist.rgs"
+ 
+ #include <reactos/manifest_dll.rc>
+ 
++/* The folder windows' activation context (win98host.cpp) */
++IDR_WIN98HOST 24 "res/win98host.manifest"
++
+ /*
+  * Everything specific to any language goes
+  * in one of the specific files.
+diff --git a/dll/win32/browseui/precomp.h b/dll/win32/browseui/precomp.h
+index d0e3eedf..12366b7c 100644
+--- a/dll/win32/browseui/precomp.h
++++ b/dll/win32/browseui/precomp.h
+@@ -42,6 +42,7 @@
+ HRESULT Win98CreateExplorerBar(REFCLSID id, REFIID riid, void **object);
+ #include "win98shell.h"
+ #include "win98host.h"
++#include "win98frame.h"
+ 
+ #include "ACLCustomMRU.h"
+ #include "aclhistory.h"
+diff --git a/dll/win32/browseui/res/win98host.manifest b/dll/win32/browseui/res/win98host.manifest
+new file mode 100644
+index 00000000..53a8e61e
+--- /dev/null
++++ b/dll/win32/browseui/res/win98host.manifest
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<!-- The folder windows' activation context, when this library is ExplorerFrame.dll
++     (win98host.cpp): this library's own classes, and common controls 6. -->
++<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
++<assemblyIdentity type="win32" name="ExplorerEx.Win98Host" version="1.0.0.0" />
++<file name="ExplorerFrame.dll">
++    <comClass clsid="{0BE35200-8F91-11CE-9DE3-00AA004BB851}"/>
++    <comClass clsid="{00BB2765-6A77-11D0-A535-00C04FD7D062}"/>
++    <comClass clsid="{01E04581-4EEE-11d0-BFE9-00AA005B4383}"/>
++    <comClass clsid="{A08C11D2-A228-11d0-825B-00AA005B4383}"/>
++    <comClass clsid="{F61FFEC1-754F-11d0-80CA-00AA005B4383}"/>
++    <comClass clsid="{ECD4FC4D-521C-11D0-B792-00A0C90312E1}"/>
++    <comClass clsid="{ECD4FC4E-521C-11D0-B792-00A0C90312E1}"/>
++    <comClass clsid="{22BF0C20-6DA7-11D0-B373-00A0C9034938}"/>
++    <comClass clsid="{AF604EFE-8897-11D1-B944-00A0C90312E1}"/>
++    <comClass clsid="{EF8AD2D1-AE36-11D1-B2D2-006097DF8C11}"/>
++    <comClass clsid="{5E6AB780-7743-11CF-A12B-00AA004AE837}"/>
++    <comClass clsid="{AF4F6510-F982-11d0-8595-00AA004CD6D8}"/>
++</file>
++<dependency>
++    <dependentAssembly>
++        <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
++            processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
++    </dependentAssembly>
++</dependency>
++</assembly>
+diff --git a/dll/win32/browseui/resource.h b/dll/win32/browseui/resource.h
+index 1740ae7d..d5686fcd 100644
+--- a/dll/win32/browseui/resource.h
++++ b/dll/win32/browseui/resource.h
+@@ -113,6 +113,7 @@
+ #define IDR_USERASSIST           148
+ #define IDR_SHELLTASKSCHEDULER   149
+ #define IDR_ACLHISTORY           150
++#define IDR_WIN98HOST            198 /* RT_MANIFEST, win98host.cpp */
+ 
+ #define IDS_SMALLICONS           12301
+ #define IDS_LARGEICONS           12302
+diff --git a/dll/win32/browseui/version.rc b/dll/win32/browseui/version.rc
+index 306cc089..cb7cd7ca 100644
+--- a/dll/win32/browseui/version.rc
++++ b/dll/win32/browseui/version.rc
+@@ -23,8 +23,9 @@
+ #include <winver.h>
+ 
+ 1 VERSIONINFO
+-FILEVERSION 6,0,2900,2180
+-PRODUCTVERSION 6,0,2900,2180
++/* 98.x: ExplorerEx's installer tells this library from Windows' ExplorerFrame.dll (10.x) by it */
++FILEVERSION 98,0,0,1
++PRODUCTVERSION 98,0,0,1
+ FILEFLAGSMASK 0x3f
+ FILEFLAGS 0
+ FILEOS 0x40004
+@@ -34,12 +35,12 @@ BEGIN
+     BEGIN
+         BLOCK "040904B0"
+         BEGIN
+-            VALUE "FileDescription", "Windows 98 folder windows for ExplorerEx"
+-            VALUE "FileVersion", "6.0.2900.2180"
+-            VALUE "InternalName", "win98ui"
+-            VALUE "OriginalFilename", "win98ui.dll"
++            VALUE "FileDescription", "Windows 98 shell for ExplorerEx (ExplorerFrame)"
++            VALUE "FileVersion", "98.0.0.1"
++            VALUE "InternalName", "ExplorerFrame"
++            VALUE "OriginalFilename", "ExplorerFrame.dll"
+             VALUE "ProductName", "ExplorerEx"
+-            VALUE "ProductVersion", "6.0.2900.2180"
++            VALUE "ProductVersion", "98.0.0.1"
+             VALUE "LegalCopyright", "Contains code of the ReactOS and Wine projects, under the GNU LGPL 2.1 or later."
+         END
+     END
+diff --git a/dll/win32/browseui/win98frame.cpp b/dll/win32/browseui/win98frame.cpp
+new file mode 100644
+index 00000000..cbe46d3b
+--- /dev/null
++++ b/dll/win32/browseui/win98frame.cpp
+@@ -0,0 +1,222 @@
++/*
++ * This library as ExplorerFrame.dll. ExplorerEx's installer renames Windows'
++ * ExplorerFrame.dll in System32 to ExplorerFrame_orig.dll and puts this one in
++ * its place. Windows creates everything in ExplorerFrame through COM:
++ *
++ * - the classes this library has (its band site, toolbars, address band...)
++ *   are served from here, to every program;
++ * - every folder window Windows opens ends in IExplorerHost::ShowWindow on
++ *   the CommonExplorerHost class, which opens a Windows 98 window here;
++ * - the classes only Windows has (breadcrumb bar, navigation tree, search
++ *   box, ribbon) come from ExplorerFrame_orig.dll.
++ *
++ * HKCU\Software\ExplorerEx FolderWindows (DWORD) = 0 gives every class and
++ * every folder back to Windows' library.
++ */
++#include "precomp.h"
++
++#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
++#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800 /* Windows 8 and later, and 7 with KB2533623 */
++#endif
++
++/* {93A56381-E0CD-485A-B60E-67819E12F81B} */
++static const CLSID CLSID_98_CommonExplorerHost =
++    { 0x93a56381, 0xe0cd, 0x485a, { 0xb6, 0x0e, 0x67, 0x81, 0x9e, 0x12, 0xf8, 0x1b } };
++/* IExplorerHost {FF9CE68E-060D-4120-81F9-F3061C703225} */
++static const IID IID_98_IExplorerHost =
++    { 0xff9ce68e, 0x060d, 0x4120, { 0x81, 0xf9, 0xf3, 0x06, 0x1c, 0x70, 0x32, 0x25 } };
++
++/* Windows' private interfaces, in Windows 10 22H2's method order. */
++struct IBrowserThreadHandshake98 : public IUnknown
++{
++    virtual HRESULT STDMETHODCALLTYPE GetEventName(PWSTR *name) = 0;
++    virtual HRESULT STDMETHODCALLTYPE GetStream(IStream **stream) = 0;
++    virtual HRESULT STDMETHODCALLTYPE PutResult(HRESULT result) = 0;
++    virtual HRESULT STDMETHODCALLTYPE GetResult() = 0;
++    virtual HRESULT STDMETHODCALLTYPE SetInternalEvent() = 0;
++};
++
++#define LEF_EXPLORE 0x20 /* with the folder tree */
++
++struct IExplorerHost98 : public IUnknown
++{
++    virtual HRESULT STDMETHODCALLTYPE ShowWindow(LPCITEMIDLIST folder, DWORD flags, POINT where, int show,
++                                                 HWND nearWindow, IUnknown *site,
++                                                 IBrowserThreadHandshake98 *handshake) = 0;
++    virtual HRESULT STDMETHODCALLTYPE ShowWindowAtRect(LPCITEMIDLIST folder, DWORD flags, const RECT *rect,
++                                                       int show) = 0;
++};
++
++/* --- which library this is ------------------------------------------------------ */
++
++BOOL Win98IsExplorerFrame()
++{
++    static int known = -1;
++    if (known < 0)
++    {
++        WCHAR path[MAX_PATH];
++        known = GetModuleFileNameW(_AtlBaseModule.GetModuleInstance(), path, _countof(path)) &&
++                !StrCmpIW(PathFindFileNameW(path), L"ExplorerFrame.dll");
++    }
++    return known;
++}
++
++BOOL Win98FrameOn()
++{
++    DWORD value = 1, size = sizeof(value), type = 0;
++    if (SHGetValueW(HKEY_CURRENT_USER, L"Software\\ExplorerEx", L"FolderWindows", &type, &value, &size) != ERROR_SUCCESS ||
++        type != REG_DWORD)
++        return TRUE;
++    return value != 0;
++}
++
++/* --- Windows' own ExplorerFrame ------------------------------------------------- */
++
++typedef HRESULT (STDAPICALLTYPE *GETCLASSOBJECT)(REFCLSID, REFIID, void **);
++
++HRESULT Win98OriginalClassObject(REFCLSID clsid, REFIID riid, void **ppv)
++{
++    static GETCLASSOBJECT original;
++    static BOOL looked;
++    if (!looked)
++    {
++        HMODULE windows = LoadLibraryExW(L"ExplorerFrame_orig.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++        if (windows)
++            original = reinterpret_cast<GETCLASSOBJECT>(GetProcAddress(windows, "DllGetClassObject"));
++        else
++            OutputDebugStringW(L"browseui: ExplorerFrame_orig.dll did not load\n");
++        looked = TRUE;
++    }
++    return original ? original(clsid, riid, ppv) : CLASS_E_CLASSNOTAVAILABLE;
++}
++
++/* --- the folder window host ----------------------------------------------------- */
++
++static BOOL OpenIn98Window(LPCITEMIDLIST folder, DWORD flags)
++{
++    return folder && Win98FrameOn() && Win98TakeFolder(folder, (flags & LEF_EXPLORE) != 0) == S_OK;
++}
++
++class CExplorerHost98 : public IExplorerHost98
++{
++public:
++    CExplorerHost98() : fReferences(1) { }
++
++    STDMETHOD(QueryInterface)(REFIID riid, void **ppv)
++    {
++        if (!ppv)
++            return E_POINTER;
++        *ppv = NULL;
++        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, IID_98_IExplorerHost))
++            return E_NOINTERFACE;
++        *ppv = static_cast<IExplorerHost98 *>(this);
++        AddRef();
++        return S_OK;
++    }
++    STDMETHOD_(ULONG, AddRef)() { return InterlockedIncrement(&fReferences); }
++    STDMETHOD_(ULONG, Release)()
++    {
++        ULONG left = InterlockedDecrement(&fReferences);
++        if (!left)
++            delete this;
++        return left;
++    }
++
++    STDMETHOD(ShowWindow)(LPCITEMIDLIST folder, DWORD flags, POINT where, int show, HWND nearWindow,
++                          IUnknown *site, IBrowserThreadHandshake98 *handshake)
++    {
++        if (OpenIn98Window(folder, flags))
++        {
++            /* The process that asked waits on this; Windows' frame sets it once
++               its window is there. */
++            if (handshake)
++            {
++                handshake->PutResult(S_OK);
++                handshake->SetInternalEvent();
++            }
++            return S_OK;
++        }
++        CComPtr<IExplorerHost98> windows;
++        HRESULT hr = Original(&windows);
++        return SUCCEEDED(hr) ? windows->ShowWindow(folder, flags, where, show, nearWindow, site, handshake) : hr;
++    }
++
++    STDMETHOD(ShowWindowAtRect)(LPCITEMIDLIST folder, DWORD flags, const RECT *rect, int show)
++    {
++        if (OpenIn98Window(folder, flags))
++            return S_OK;
++        CComPtr<IExplorerHost98> windows;
++        HRESULT hr = Original(&windows);
++        return SUCCEEDED(hr) ? windows->ShowWindowAtRect(folder, flags, rect, show) : hr;
++    }
++
++private:
++    /* Windows' own host, for the folders it keeps. */
++    static HRESULT Original(IExplorerHost98 **host)
++    {
++        CComPtr<IClassFactory> factory;
++        HRESULT hr = Win98OriginalClassObject(CLSID_98_CommonExplorerHost, IID_PPV_ARG(IClassFactory, &factory));
++        if (FAILED(hr))
++            return hr;
++        return factory->CreateInstance(NULL, IID_98_IExplorerHost, reinterpret_cast<void **>(host));
++    }
++
++    LONG fReferences;
++};
++
++/* One static object: the host creator keeps it registered for good. */
++class CExplorerHostFactory98 : public IClassFactory
++{
++public:
++    STDMETHOD(QueryInterface)(REFIID riid, void **ppv)
++    {
++        if (!ppv)
++            return E_POINTER;
++        *ppv = NULL;
++        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, IID_IClassFactory))
++            return E_NOINTERFACE;
++        *ppv = static_cast<IClassFactory *>(this);
++        return S_OK;
++    }
++    STDMETHOD_(ULONG, AddRef)() { return 2; }
++    STDMETHOD_(ULONG, Release)() { return 1; }
++    STDMETHOD(CreateInstance)(IUnknown *outer, REFIID riid, void **ppv)
++    {
++        if (!ppv)
++            return E_POINTER;
++        *ppv = NULL;
++        if (outer)
++            return CLASS_E_NOAGGREGATION;
++        CExplorerHost98 *host = new CExplorerHost98();
++        if (!host)
++            return E_OUTOFMEMORY;
++        HRESULT hr = host->QueryInterface(riid, ppv);
++        host->Release();
++        return hr;
++    }
++    STDMETHOD(LockServer)(BOOL) { return S_OK; }
++};
++
++static CExplorerHostFactory98 hostFactory;
++
++/* --- DllGetClassObject ---------------------------------------------------------- */
++
++HRESULT Win98FrameClassObject(REFCLSID clsid, REFIID riid, void **ppv, HRESULT (*own)(REFCLSID, REFIID, void **))
++{
++    if (!Win98IsExplorerFrame())
++        return own(clsid, riid, ppv);
++    if (!Win98FrameOn())
++        return Win98OriginalClassObject(clsid, riid, ppv);
++    if (IsEqualCLSID(clsid, CLSID_98_CommonExplorerHost))
++    {
++        /* A host keeps the class registered until its process ends. */
++        HMODULE pinned;
++        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
++                           reinterpret_cast<LPCWSTR>(&hostFactory), &pinned);
++        return hostFactory.QueryInterface(riid, ppv);
++    }
++    HRESULT hr = own(clsid, riid, ppv);
++    if (FAILED(hr))
++        hr = Win98OriginalClassObject(clsid, riid, ppv);
++    return hr;
++}
+diff --git a/dll/win32/browseui/win98frame.h b/dll/win32/browseui/win98frame.h
+new file mode 100644
+index 00000000..80d71e7a
+--- /dev/null
++++ b/dll/win32/browseui/win98frame.h
+@@ -0,0 +1,17 @@
++/*
++ * This library in the place of Windows' ExplorerFrame.dll (win98frame.cpp).
++ */
++#pragma once
++
++/* TRUE when loaded as System32\ExplorerFrame.dll. */
++BOOL Win98IsExplorerFrame();
++/* FALSE when HKCU\Software\ExplorerEx FolderWindows is 0: everything is Windows'. */
++BOOL Win98FrameOn();
++/* A class object from Windows' own ExplorerFrame, ExplorerFrame_orig.dll. */
++HRESULT Win98OriginalClassObject(REFCLSID clsid, REFIID riid, void **ppv);
++/* DllGetClassObject: the folder window host, then this library's classes
++   (own), then Windows'. Only own, when this is not ExplorerFrame.dll. */
++HRESULT Win98FrameClassObject(REFCLSID clsid, REFIID riid, void **ppv,
++                              HRESULT (*own)(REFCLSID, REFIID, void **));
++/* win98host.cpp */
++extern "C" HRESULT WINAPI Win98TakeFolder(LPCITEMIDLIST pidl, BOOL explore);
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index 61f41426..93361fa0 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -234,12 +234,16 @@ extern "C" HRESULT WINAPI Win98StartFolderHost()
+     PathRemoveFileSpecW(start.directory);
+     if (hosted)
+     {
+-        WCHAR manifest[MAX_PATH];
+-        StringCchPrintfW(manifest, _countof(manifest), L"%s\\win98host.manifest", start.directory);
++        /* The manifest inside this library (IDR_WIN98HOST): common controls 6,
++           and this library's own classes for the folder windows, whatever
++           Windows has registered under the same names. */
++        WCHAR self[MAX_PATH];
++        GetModuleFileNameW(_AtlBaseModule.GetModuleInstance(), self, _countof(self));
+         ACTCTXW context = { sizeof(context) };
+-        context.dwFlags = ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID;
+-        context.lpSource = manifest;
+-        context.lpAssemblyDirectory = start.directory;
++        context.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID;
++        context.lpSource = self;
++        context.lpResourceName = MAKEINTRESOURCEW(IDR_WIN98HOST);
++        context.hModule = _AtlBaseModule.GetModuleInstance();
+         hostContext = CreateActCtxW(&context);
+         if (hostContext == INVALID_HANDLE_VALUE)
+             return HRESULT_FROM_WIN32(GetLastError());
+diff --git a/dll/win32/browseui/win98res.cpp b/dll/win32/browseui/win98res.cpp
+index 96df0273..3854ea5d 100644
+--- a/dll/win32/browseui/win98res.cpp
++++ b/dll/win32/browseui/win98res.cpp
+@@ -37,12 +37,17 @@ static const Win98Files& Files()
+     if (looked)
+         return files;
+ 
+-    WCHAR folders[2][MAX_PATH] = { L"", L"" };
++    /* Beside this library; ExplorerEx's FolderWindows folder, when this is
++       System32's ExplorerFrame.dll; then the system drive. */
++    WCHAR folders[3][MAX_PATH] = { L"", L"", L"" };
+     GetModuleFileNameW(_AtlBaseModule.GetModuleInstance(), folders[0], MAX_PATH);
+     PathRemoveFileSpecW(folders[0]);
+-    GetEnvironmentVariableW(L"SystemDrive", folders[1], MAX_PATH);
++    if (GetEnvironmentVariableW(L"ProgramW6432", folders[1], MAX_PATH) ||
++        GetEnvironmentVariableW(L"ProgramFiles", folders[1], MAX_PATH))
++        StringCchCatW(folders[1], MAX_PATH, L"\\ExplorerEx\\FolderWindows");
++    GetEnvironmentVariableW(L"SystemDrive", folders[2], MAX_PATH);
+ 
+-    for (int i = 0; i < 2 && !files.browseui; ++i)
++    for (int i = 0; i < 3 && !files.browseui; ++i)
+     {
+         HMODULE ui = LoadFrom(folders[i], L"BROWSEUI.DLL");
+         HMODULE lc = LoadFrom(folders[i], L"BROWSELC.DLL");

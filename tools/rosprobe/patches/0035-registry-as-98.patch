@@ -1,0 +1,892 @@
+diff --git a/dll/win32/browseui/CMakeLists.txt b/dll/win32/browseui/CMakeLists.txt
+index 1c69a34..6e45fc6 100644
+--- a/dll/win32/browseui/CMakeLists.txt
++++ b/dll/win32/browseui/CMakeLists.txt
+@@ -40,6 +40,7 @@ list(APPEND SOURCE
+     win98find.cpp
+     win98host.cpp
+     win98options.cpp
++    win98reg.cpp
+     travellog.cpp
+     CProgressDialog.cpp
+     CUserAssist.cpp
+@@ -56,7 +57,7 @@ add_library(browseui MODULE
+ 
+ set_module_type(browseui win32dll UNICODE)
+ target_link_libraries(browseui shellbars shellfind win98view win98bands uuid wine cpprt atl_classes)
+-add_importlibs(browseui uxtheme shdocvw shlwapi shell32 comctl32 gdi32 ole32 oleaut32 user32 advapi32 mpr msvcrt kernel32 ntdll)
++add_importlibs(browseui setupapi uxtheme shdocvw shlwapi shell32 comctl32 gdi32 ole32 oleaut32 user32 advapi32 mpr msvcrt kernel32 ntdll)
+ add_pch(browseui precomp.h "${PCH_SKIP_SOURCE}")
+ add_cd_file(TARGET browseui DESTINATION reactos/system32 FOR all)
+ 
+diff --git a/dll/win32/browseui/browseui.spec b/dll/win32/browseui/browseui.spec
+index 072712b..9972259 100644
+--- a/dll/win32/browseui/browseui.spec
++++ b/dll/win32/browseui/browseui.spec
+@@ -12,6 +12,8 @@
+ @ stdcall Win98CreateDesktop(ptr)
+ @ stdcall Win98DesktopMessageLoop(ptr)
+ @ stdcall Win98IsDesktop(ptr)
++@ stdcall Win98RegisterSettings(ptr ptr str long)
++@ stdcall Win98UnregisterSettings(ptr ptr str long)
+ @ stdcall -private DllGetClassObject(ptr ptr ptr)
+ @ stdcall -private DllGetVersion(ptr)
+ @ stdcall -private DllInstall(long wstr)
+diff --git a/dll/win32/browseui/win98bands/bands.cpp b/dll/win32/browseui/win98bands/bands.cpp
+index e48dc01..7c6d386 100644
+--- a/dll/win32/browseui/win98bands/bands.cpp
++++ b/dll/win32/browseui/win98bands/bands.cpp
+@@ -48,6 +48,23 @@ public:
+ protected:
+     INT _GetRootCsidl() override { return CSIDL_HISTORY; }
+     HRESULT _CreateToolbar(HWND) override { return S_OK; }
++    HRESULT _CreateTreeView(HWND parent) override
++    {
++        HRESULT hr = CNSCBand::_CreateTreeView(parent);
++        if (FAILED(hr))
++            return hr;
++        /* The history list is the shell's History folder, not the files on disk
++           that the folder's path leads to. */
++        CComHeapPtr<ITEMIDLIST> history;
++        if (SUCCEEDED(SHParseDisplayName(L"::{FF393560-C2A7-11CF-BFF4-444553540000}", NULL, &history, 0, NULL)))
++        {
++            m_pidlRoot.Free();
++            m_pidlRoot.Attach(history.Detach());
++        }
++        TreeView_SetItemHeight(m_hwndTreeView, 20);
++        _InsertSubitems(TVI_ROOT, m_pidlRoot);
++        return hr;
++    }
+     BOOL _GetTitle(LPWSTR title, INT length) override
+     {
+         lstrcpynW(title, L"History", length);
+diff --git a/dll/win32/browseui/win98options.cpp b/dll/win32/browseui/win98options.cpp
+index cd81de4..7bcc8eb 100644
+--- a/dll/win32/browseui/win98options.cpp
++++ b/dll/win32/browseui/win98options.cpp
+@@ -8,6 +8,7 @@
+ #include "win98res.h"
+ #include "win98host.h"
+ #include "win98options.h"
++#include "win98reg.h"
+ 
+ /* shd401lc 98: dialogs */
+ #define DLG_FILETYPES       1054
+@@ -270,7 +271,7 @@ struct Advanced
+     HKEY root;
+     WCHAR path[200], name[80];
+     BYTE onValue[16], offValue[16], defaultValue[16];
+-    DWORD onSize, offSize, defaultSize, type;
++    DWORD onSize, offSize, defaultSize, type, spi;
+ };
+ 
+ static CSimpleArray<Advanced *> &AdvancedItems(HWND page)
+@@ -281,7 +282,7 @@ static CSimpleArray<Advanced *> &AdvancedItems(HWND page)
+ /* Check boxes and option buttons as the tree's pictures. */
+ static HIMAGELIST StateImages()
+ {
+-    HIMAGELIST images = ImageList_Create(16, 16, ILC_COLOR24 | ILC_MASK, 5, 0);
++    HIMAGELIST images = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 5, 4);
+     HDC screen = GetDC(NULL), memory = CreateCompatibleDC(screen);
+     static const UINT looks[] = { 0, DFCS_BUTTONCHECK, DFCS_BUTTONCHECK | DFCS_CHECKED,
+                                   DFCS_BUTTONRADIO, DFCS_BUTTONRADIO | DFCS_CHECKED };
+@@ -307,6 +308,25 @@ static HIMAGELIST StateImages()
+     return images;
+ }
+ 
++/* A group's picture, named in the list as "library,number". */
++static int GroupImage(HIMAGELIST images, HKEY key)
++{
++    WCHAR where[MAX_PATH + 16] = L"";
++    DWORD size = sizeof(where) - sizeof(WCHAR);
++    if (RegQueryValueExW(key, L"Bitmap", NULL, NULL, reinterpret_cast<BYTE *>(where), &size) != ERROR_SUCCESS)
++        return 0;
++    WCHAR expanded[MAX_PATH + 16];
++    if (!ExpandEnvironmentStringsW(where, expanded, _countof(expanded)))
++        return 0;
++    int number = PathParseIconLocationW(expanded);
++    HICON icon = NULL;
++    if (!ExtractIconExW(expanded, number, NULL, &icon, 1) || !icon)
++        return 0;
++    int image = ImageList_ReplaceIcon(images, -1, icon);
++    DestroyIcon(icon);
++    return image < 0 ? 0 : image;
++}
++
+ static int StateImage(const Advanced *setting)
+ {
+     return setting->group ? 0 : setting->radio ? (setting->on ? 4 : 3) : (setting->on ? 2 : 1);
+@@ -319,6 +339,83 @@ static void ReadBytes(HKEY key, LPCWSTR name, BYTE *bytes, DWORD &size)
+         size = 0;
+ }
+ 
++static void FillAdvanced(HWND tree, HTREEITEM under, HKEY list, CSimpleArray<Advanced *> &items);
++
++/* One entry of the list, and what is under it. */
++static void AddSetting(HWND tree, HTREEITEM under, HKEY key, CSimpleArray<Advanced *> &items)
++{
++    Advanced *setting = new Advanced;
++    ZeroMemory(setting, sizeof(*setting));
++    WCHAR type[32] = L"", text[260] = L"", shown[260] = L"";
++    DWORD size = sizeof(type) - sizeof(WCHAR);
++    RegQueryValueExW(key, L"Type", NULL, NULL, reinterpret_cast<BYTE *>(type), &size);
++    size = sizeof(text) - sizeof(WCHAR);
++    RegQueryValueExW(key, L"Text", NULL, NULL, reinterpret_cast<BYTE *>(text), &size);
++    if (text[0] != L'@' || FAILED(SHLoadIndirectString(text, shown, _countof(shown), NULL)))
++        StringCchCopyW(shown, _countof(shown), text);
++    setting->group = !lstrcmpiW(type, L"group");
++    setting->radio = !lstrcmpiW(type, L"radio");
++    BOOL usable = shown[0] && (setting->group || setting->radio || !lstrcmpiW(type, L"checkbox"));
++    if (usable && !setting->group)
++    {
++        ULONG_PTR root = reinterpret_cast<ULONG_PTR>(HKEY_CURRENT_USER);
++        DWORD value = 0;
++        size = sizeof(value);
++        if (RegQueryValueExW(key, L"HKeyRoot", NULL, NULL, reinterpret_cast<BYTE *>(&value), &size) == ERROR_SUCCESS)
++            root = static_cast<ULONG_PTR>(static_cast<LONG>(value));
++        setting->root = reinterpret_cast<HKEY>(root);
++        size = sizeof(setting->path) - sizeof(WCHAR);
++        RegQueryValueExW(key, L"RegPath", NULL, NULL, reinterpret_cast<BYTE *>(setting->path), &size);
++        size = sizeof(setting->name) - sizeof(WCHAR);
++        RegQueryValueExW(key, L"ValueName", NULL, NULL, reinterpret_cast<BYTE *>(setting->name), &size);
++        LPCWSTR checked = L"CheckedValue";
++        if (RegQueryValueExW(key, checked, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
++            checked = L"CheckedValueNT"; /* 98 names the value NT uses apart */
++        ReadBytes(key, checked, setting->onValue, setting->onSize);
++        size = sizeof(setting->spi);
++        RegQueryValueExW(key, L"SPIAction", NULL, NULL, reinterpret_cast<BYTE *>(&setting->spi), &size);
++        ReadBytes(key, L"UncheckedValue", setting->offValue, setting->offSize);
++        ReadBytes(key, L"DefaultValue", setting->defaultValue, setting->defaultSize);
++        setting->type = REG_DWORD;
++        RegQueryValueExW(key, checked, NULL, &setting->type, NULL, NULL);
++        BYTE now[16];
++        DWORD nowSize = sizeof(now);
++        if (SHGetValueW(setting->root, setting->path, setting->name, NULL, now, &nowSize) != ERROR_SUCCESS)
++        {
++            CopyMemory(now, setting->defaultValue, setting->defaultSize);
++            nowSize = setting->defaultSize;
++        }
++        setting->on = setting->onSize && nowSize == setting->onSize && !memcmp(now, setting->onValue, nowSize);
++        setting->was = setting->on;
++        usable = setting->path[0] && setting->name[0] && setting->onSize;
++    }
++    if (usable)
++    {
++        TVINSERTSTRUCTW insert = { 0 };
++        insert.hParent = under;
++        insert.hInsertAfter = TVI_LAST;
++        insert.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_STATE | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
++        insert.item.pszText = shown;
++        insert.item.lParam = items.GetSize();
++        HIMAGELIST images = reinterpret_cast<HIMAGELIST>(SendMessageW(tree, TVM_GETIMAGELIST, TVSIL_NORMAL, 0));
++        insert.item.iImage = insert.item.iSelectedImage =
++            setting->group ? GroupImage(images, key) : StateImage(setting);
++        insert.item.state = insert.item.stateMask = TVIS_EXPANDED;
++        setting->item = reinterpret_cast<HTREEITEM>(
++            SendMessageW(tree, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
++        items.Add(setting);
++        if (setting->group)
++        {
++            FillAdvanced(tree, setting->item, key, items); /* a group's entries are its subkeys */
++            SendMessageW(tree, TVM_EXPAND, TVE_EXPAND, reinterpret_cast<LPARAM>(setting->item));
++        }
++    }
++    else
++    {
++        delete setting;
++    }
++}
++
+ static void FillAdvanced(HWND tree, HTREEITEM under, HKEY list, CSimpleArray<Advanced *> &items)
+ {
+     WCHAR child[128];
+@@ -330,71 +427,7 @@ static void FillAdvanced(HWND tree, HTREEITEM under, HKEY list, CSimpleArray<Adv
+         HKEY key;
+         if (RegOpenKeyExW(list, child, 0, KEY_READ, &key) != ERROR_SUCCESS)
+             continue;
+-        Advanced *setting = new Advanced;
+-        ZeroMemory(setting, sizeof(*setting));
+-        WCHAR type[32] = L"", text[260] = L"", shown[260] = L"";
+-        DWORD size = sizeof(type) - sizeof(WCHAR);
+-        RegQueryValueExW(key, L"Type", NULL, NULL, reinterpret_cast<BYTE *>(type), &size);
+-        size = sizeof(text) - sizeof(WCHAR);
+-        RegQueryValueExW(key, L"Text", NULL, NULL, reinterpret_cast<BYTE *>(text), &size);
+-        if (text[0] != L'@' || FAILED(SHLoadIndirectString(text, shown, _countof(shown), NULL)))
+-            StringCchCopyW(shown, _countof(shown), text);
+-        setting->group = !lstrcmpiW(type, L"group");
+-        setting->radio = !lstrcmpiW(type, L"radio");
+-        BOOL usable = shown[0] && (setting->group || setting->radio || !lstrcmpiW(type, L"checkbox"));
+-        if (usable && !setting->group)
+-        {
+-            ULONG_PTR root = reinterpret_cast<ULONG_PTR>(HKEY_CURRENT_USER);
+-            DWORD value = 0;
+-            size = sizeof(value);
+-            if (RegQueryValueExW(key, L"HKeyRoot", NULL, NULL, reinterpret_cast<BYTE *>(&value), &size) == ERROR_SUCCESS)
+-                root = static_cast<ULONG_PTR>(static_cast<LONG>(value));
+-            setting->root = reinterpret_cast<HKEY>(root);
+-            size = sizeof(setting->path) - sizeof(WCHAR);
+-            RegQueryValueExW(key, L"RegPath", NULL, NULL, reinterpret_cast<BYTE *>(setting->path), &size);
+-            size = sizeof(setting->name) - sizeof(WCHAR);
+-            RegQueryValueExW(key, L"ValueName", NULL, NULL, reinterpret_cast<BYTE *>(setting->name), &size);
+-            ReadBytes(key, L"CheckedValue", setting->onValue, setting->onSize);
+-            ReadBytes(key, L"UncheckedValue", setting->offValue, setting->offSize);
+-            ReadBytes(key, L"DefaultValue", setting->defaultValue, setting->defaultSize);
+-            setting->type = REG_DWORD;
+-            RegQueryValueExW(key, L"CheckedValue", NULL, &setting->type, NULL, NULL);
+-            BYTE now[16];
+-            DWORD nowSize = sizeof(now);
+-            if (SHGetValueW(setting->root, setting->path, setting->name, NULL, now, &nowSize) != ERROR_SUCCESS)
+-            {
+-                CopyMemory(now, setting->defaultValue, setting->defaultSize);
+-                nowSize = setting->defaultSize;
+-            }
+-            setting->on = setting->onSize && nowSize == setting->onSize && !memcmp(now, setting->onValue, nowSize);
+-            setting->was = setting->on;
+-            usable = setting->path[0] && setting->name[0] && setting->onSize;
+-        }
+-        if (usable)
+-        {
+-            TVINSERTSTRUCTW insert = { 0 };
+-            insert.hParent = under;
+-            insert.hInsertAfter = TVI_LAST;
+-            insert.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_STATE | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+-            insert.item.pszText = shown;
+-            insert.item.lParam = items.GetSize();
+-            insert.item.iImage = insert.item.iSelectedImage = StateImage(setting);
+-            insert.item.state = insert.item.stateMask = TVIS_EXPANDED;
+-            setting->item = reinterpret_cast<HTREEITEM>(
+-                SendMessageW(tree, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&insert)));
+-            items.Add(setting);
+-            HKEY children;
+-            if (setting->group && RegOpenKeyExW(key, L"Children", 0, KEY_READ, &children) == ERROR_SUCCESS)
+-            {
+-                FillAdvanced(tree, setting->item, children, items);
+-                RegCloseKey(children);
+-                SendMessageW(tree, TVM_EXPAND, TVE_EXPAND, reinterpret_cast<LPARAM>(setting->item));
+-            }
+-        }
+-        else
+-        {
+-            delete setting;
+-        }
++        AddSetting(tree, under, key, items);
+         RegCloseKey(key);
+     }
+ }
+@@ -448,11 +481,15 @@ static INT_PTR CALLBACK ViewProc(HWND page, UINT message, WPARAM wParam, LPARAM
+         CSimpleArray<Advanced *> *items = new CSimpleArray<Advanced *>;
+         SetPropW(page, L"ros98advanced", items);
+         SendMessageW(tree, TVM_SETIMAGELIST, TVSIL_NORMAL, reinterpret_cast<LPARAM>(StateImages()));
+-        HKEY list;
+-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ADVANCED_KEY L"\\Folder", 0, KEY_READ, &list) == ERROR_SUCCESS)
++        static const LPCWSTR branches[] = { ADVANCED_KEY L"\\Folder", ADVANCED_KEY L"\\Visual" };
++        for (int i = 0; i < 2; ++i)
+         {
+-            FillAdvanced(tree, TVI_ROOT, list, *items);
+-            RegCloseKey(list);
++            HKEY list;
++            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, branches[i], 0, KEY_READ, &list) == ERROR_SUCCESS)
++            {
++                AddSetting(tree, TVI_ROOT, list, *items);
++                RegCloseKey(list);
++            }
+         }
+         EnableWindow(GetDlgItem(page, ID_LIKECURRENT), options->folder != NULL);
+         return TRUE;
+@@ -480,7 +517,7 @@ static INT_PTR CALLBACK ViewProc(HWND page, UINT message, WPARAM wParam, LPARAM
+         {
+             if (MessageBoxW(page, Win98Shd401Text(30277), Win98Shd401Text(30275), MB_YESNO | MB_ICONQUESTION) == IDYES)
+             {
+-                SHDeleteKeyW(HKEY_CURRENT_USER, FOLDER_STATE_KEY);
++                Win98ForgetFolderStates();
+                 SHDeleteValueW(HKEY_CURRENT_USER, DEFAULT_STATE_KEY, DEFAULT_STATE_VALUE);
+             }
+         }
+@@ -539,6 +576,16 @@ static INT_PTR CALLBACK ViewProc(HWND page, UINT message, WPARAM wParam, LPARAM
+                 DWORD size = setting->on ? setting->onSize : setting->offSize;
+                 if (size)
+                     SHSetValueW(setting->root, setting->path, setting->name, setting->type, bytes, size);
++                if (setting->spi)
++                    SystemParametersInfoW(setting->spi, setting->on, NULL, SPIF_SENDCHANGE);
++                if (setting->radio && !lstrcmpiW(setting->name, L"Hidden"))
++                {
++                    /* 98's one choice of three is two settings on Windows */
++                    SHELLSTATE state;
++                    ZeroMemory(&state, sizeof(state));
++                    state.fShowSuperHidden = size >= 1 && bytes[0] != 0;
++                    SHGetSetSettings(&state, SSF_SHOWSUPERHIDDEN, TRUE);
++                }
+                 setting->was = setting->on;
+                 changed = TRUE;
+             }
+diff --git a/dll/win32/browseui/win98options.h b/dll/win32/browseui/win98options.h
+index abff36c..6909522 100644
+--- a/dll/win32/browseui/win98options.h
++++ b/dll/win32/browseui/win98options.h
+@@ -1,8 +1,7 @@
+ /* Windows 98's Folder Options. */
+ #pragma once
+ 
+-/* Each folder's saved view, and the view folders without one of their own get. */
+-#define FOLDER_STATE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Streams\\ROS98Folders"
++/* The view that folders without one of their own get ("Like Current Folder"). */
+ #define DEFAULT_STATE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Streams"
+ #define DEFAULT_STATE_VALUE L"ROS98Default"
+ 
+diff --git a/dll/win32/browseui/win98reg.cpp b/dll/win32/browseui/win98reg.cpp
+new file mode 100644
+index 0000000..f12b2ca
+--- /dev/null
++++ b/dll/win32/browseui/win98reg.cpp
+@@ -0,0 +1,385 @@
++/*
++ * The registry as Windows 98 keeps it: the advanced settings Folder Options
++ * lists, and the views folders were left in. The list of settings comes from the
++ * registration script inside the user's own copy of 98's shdoc401.dll.
++ */
++#include "precomp.h"
++#include <setupapi.h>
++#include "win98reg.h"
++
++#define EXPLORER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
++#define ADVANCED_KEY EXPLORER_KEY L"\\Advanced"
++#define MRU_KEY EXPLORER_KEY L"\\StreamMRU"
++#define STREAMS_KEY EXPLORER_KEY L"\\Streams"
++#define BACKUP_KEY L"SOFTWARE\\ROS98\\Backup"
++#define VIEW_VALUE L"ViewView2"
++
++/* --- folder views ------------------------------------------------------------ */
++
++#define MAX_SLOTS 400
++
++/* The most recently used first, ended by -1: StreamMRU's MRUListEx. */
++struct SlotList
++{
++    DWORD slot[MAX_SLOTS + 1];
++    int count;
++
++    void Read()
++    {
++        DWORD size = sizeof(slot) - sizeof(DWORD);
++        if (SHGetValueW(HKEY_CURRENT_USER, MRU_KEY, L"MRUListEx", NULL, slot, &size) != ERROR_SUCCESS)
++            size = 0;
++        for (count = 0; count < static_cast<int>(size / sizeof(DWORD)) && slot[count] != MAXDWORD; ++count)
++            ;
++        slot[count] = MAXDWORD;
++    }
++
++    void Write()
++    {
++        slot[count] = MAXDWORD;
++        SHSetValueW(HKEY_CURRENT_USER, MRU_KEY, L"MRUListEx", REG_BINARY, slot, (count + 1) * sizeof(DWORD));
++    }
++};
++
++/* Whether the folder numbered so in StreamMRU is this one. */
++static BOOL SlotHolds(DWORD number, LPCITEMIDLIST pidl, UINT length)
++{
++    WCHAR name[16];
++    StringCchPrintfW(name, _countof(name), L"%u", number);
++    DWORD size = 0;
++    if (SHGetValueW(HKEY_CURRENT_USER, MRU_KEY, name, NULL, NULL, &size) != ERROR_SUCCESS || size != length)
++        return FALSE;
++    CHeapPtr<BYTE> kept;
++    return kept.AllocateBytes(size) &&
++           SHGetValueW(HKEY_CURRENT_USER, MRU_KEY, name, NULL, static_cast<BYTE *>(kept), &size) == ERROR_SUCCESS &&
++           !memcmp(static_cast<BYTE *>(kept), pidl, length);
++}
++
++static int FindSlot(const SlotList &list, LPCITEMIDLIST pidl, UINT length)
++{
++    for (int i = 0; i < list.count; ++i)
++        if (SlotHolds(list.slot[i], pidl, length))
++            return i;
++    return -1;
++}
++
++static void StreamKey(DWORD number, LPWSTR key, UINT length)
++{
++    StringCchPrintfW(key, length, STREAMS_KEY L"\\%u", number);
++}
++
++BOOL Win98ReadFolderState(LPCITEMIDLIST pidl, void *data, DWORD size)
++{
++    if (!pidl)
++        return FALSE;
++    SlotList list;
++    list.Read();
++    int at = FindSlot(list, pidl, ILGetSize(pidl));
++    if (at < 0)
++        return FALSE;
++    WCHAR key[128];
++    StreamKey(list.slot[at], key, _countof(key));
++    DWORD read = size;
++    return SHGetValueW(HKEY_CURRENT_USER, key, VIEW_VALUE, NULL, data, &read) == ERROR_SUCCESS && read == size;
++}
++
++void Win98WriteFolderState(LPCITEMIDLIST pidl, const void *data, DWORD size)
++{
++    if (!pidl)
++        return;
++    UINT length = ILGetSize(pidl);
++    DWORD limit = 200, limitSize = sizeof(limit);
++    SHGetValueW(HKEY_CURRENT_USER, MRU_KEY, L"MRU Size", NULL, &limit, &limitSize);
++    limit = max(1u, min(limit, static_cast<DWORD>(MAX_SLOTS)));
++
++    SlotList list;
++    list.Read();
++    int at = FindSlot(list, pidl, length);
++    DWORD number;
++    BOOL fresh = at < 0;
++    if (!fresh)
++    {
++        number = list.slot[at];
++    }
++    else if (list.count < static_cast<int>(limit))
++    {
++        /* the lowest number not in use */
++        for (number = 0; ; ++number)
++        {
++            int i = 0;
++            while (i < list.count && list.slot[i] != number)
++                ++i;
++            if (i == list.count)
++                break;
++        }
++        at = list.count++;
++    }
++    else
++    {
++        at = list.count - 1; /* the folder unused the longest gives up its place */
++        number = list.slot[at];
++    }
++    WCHAR key[128];
++    StreamKey(number, key, _countof(key));
++    if (fresh)
++    {
++        WCHAR name[16];
++        StringCchPrintfW(name, _countof(name), L"%u", number);
++        SHDeleteKeyW(HKEY_CURRENT_USER, key); /* whatever the place held before */
++        SHSetValueW(HKEY_CURRENT_USER, MRU_KEY, name, REG_BINARY, pidl, length);
++    }
++    memmove(list.slot + 1, list.slot, at * sizeof(DWORD));
++    list.slot[0] = number;
++    list.Write();
++    SHSetValueW(HKEY_CURRENT_USER, key, VIEW_VALUE, REG_BINARY, data, size);
++}
++
++void Win98ForgetFolderStates()
++{
++    SlotList list;
++    list.Read();
++    for (int i = 0; i < list.count; ++i)
++    {
++        WCHAR key[128];
++        StreamKey(list.slot[i], key, _countof(key));
++        SHDeleteKeyW(HKEY_CURRENT_USER, key);
++    }
++    SHDeleteKeyW(HKEY_CURRENT_USER, MRU_KEY);
++}
++
++/* --- the advanced settings --------------------------------------------------- */
++
++static void Report(LPCWSTR text, DWORD number)
++{
++    WCHAR line[300];
++    StringCchPrintfW(line, _countof(line), L"browseui: %s (%u)\n", text, number);
++    OutputDebugStringW(line);
++}
++
++/* Some of these keys are Windows' own; an installer may write them as a restore does. */
++static void UseRestorePrivileges()
++{
++    HANDLE token;
++    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
++        return;
++    static const LPCWSTR names[] = { L"SeBackupPrivilege", L"SeRestorePrivilege" };
++    for (int i = 0; i < 2; ++i)
++    {
++        TOKEN_PRIVILEGES privilege = { 1 };
++        privilege.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
++        if (LookupPrivilegeValueW(NULL, names[i], &privilege.Privileges[0].Luid))
++            AdjustTokenPrivileges(token, FALSE, &privilege, 0, NULL, NULL);
++    }
++    CloseHandle(token);
++}
++
++static BOOL Exists(HKEY root, LPCWSTR path)
++{
++    HKEY key;
++    LONG result = RegOpenKeyExW(root, path, 0, KEY_QUERY_VALUE, &key);
++    if (result == ERROR_SUCCESS)
++        RegCloseKey(key);
++    return result != ERROR_FILE_NOT_FOUND;
++}
++
++static HKEY Open(HKEY root, LPCWSTR path)
++{
++    HKEY key = NULL;
++    LONG result = RegCreateKeyExW(root, path, 0, NULL, REG_OPTION_BACKUP_RESTORE, KEY_ALL_ACCESS, NULL, &key, NULL);
++    if (result != ERROR_SUCCESS)
++    {
++        Report(L"could not open a registry key", result);
++        return NULL;
++    }
++    return key;
++}
++
++static void DeleteTree(HKEY root, LPCWSTR path)
++{
++    if (!Exists(root, path))
++        return;
++    HKEY key = Open(root, path);
++    if (!key)
++        return;
++    WCHAR child[256];
++    DWORD index = 0, length = _countof(child);
++    while (RegEnumKeyExW(key, index, child, &length, NULL, NULL, NULL, NULL) == ERROR_SUCCESS)
++    {
++        DeleteTree(key, child);
++        if (Exists(key, child))
++            ++index; /* it stayed: go past it */
++        length = _countof(child);
++    }
++    typedef LONG (NTAPI *DeleteKey)(HKEY);
++    DeleteKey remove = reinterpret_cast<DeleteKey>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtDeleteKey"));
++    if (remove)
++        remove(key);
++    RegCloseKey(key);
++}
++
++static void CopyTree(HKEY fromRoot, LPCWSTR fromPath, HKEY toRoot, LPCWSTR toPath)
++{
++    if (!Exists(fromRoot, fromPath))
++        return;
++    HKEY from = Open(fromRoot, fromPath), to = Open(toRoot, toPath);
++    if (from && to)
++    {
++        static BYTE data[4096];
++        WCHAR name[256];
++        for (DWORD i = 0; ; ++i)
++        {
++            DWORD length = _countof(name), size = sizeof(data), type;
++            if (RegEnumValueW(from, i, name, &length, NULL, &type, data, &size) != ERROR_SUCCESS)
++                break;
++            RegSetValueExW(to, name, 0, type, data, size);
++        }
++        for (DWORD i = 0; ; ++i)
++        {
++            DWORD length = _countof(name);
++            if (RegEnumKeyExW(from, i, name, &length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
++                break;
++            CopyTree(from, name, to, name);
++        }
++    }
++    if (from)
++        RegCloseKey(from);
++    if (to)
++        RegCloseKey(to);
++}
++
++/* The two branches 98's Folder Options lists. */
++static const LPCWSTR branches[] = { L"Folder", L"Visual" };
++
++static void BranchPaths(int i, LPWSTR live, LPWSTR backup, UINT length)
++{
++    StringCchPrintfW(live, length, ADVANCED_KEY L"\\%s", branches[i]);
++    StringCchPrintfW(backup, length, BACKUP_KEY L"\\Advanced\\%s", branches[i]);
++}
++
++/* shdoc401's REGINST resource, written out where setupapi can read it. */
++static BOOL WriteScript(LPCWSTR library, LPWSTR path)
++{
++    HMODULE module = LoadLibraryExW(library, NULL, LOAD_LIBRARY_AS_DATAFILE);
++    if (!module)
++        return FALSE;
++    HRSRC resource = FindResourceW(module, L"REGINST", L"REGINST");
++    HGLOBAL data = resource ? LoadResource(module, resource) : NULL;
++    BOOL written = FALSE;
++    WCHAR folder[MAX_PATH];
++    if (data && GetTempPathW(_countof(folder), folder) && GetTempFileNameW(folder, L"r98", 0, path))
++    {
++        HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
++        if (file != INVALID_HANDLE_VALUE)
++        {
++            DWORD size = SizeofResource(module, resource), done = 0;
++            written = WriteFile(file, LockResource(data), size, &done, NULL) && done == size;
++            CloseHandle(file);
++        }
++    }
++    FreeLibrary(module);
++    return written;
++}
++
++/* Writes the section's lines about the advanced settings; returns how many. */
++static DWORD ApplySection(HINF script, LPCWSTR section, LPCWSTR library)
++{
++    DWORD written = 0;
++    INFCONTEXT line;
++    for (BOOL more = SetupFindFirstLineW(script, section, NULL, &line); more; more = SetupFindNextLine(&line, &line))
++    {
++        WCHAR root[16] = L"", key[300] = L"", name[80] = L"", value[512] = L"";
++        if (!SetupGetStringFieldW(&line, 1, root, _countof(root), NULL) || lstrcmpiW(root, L"HKLM") ||
++            !SetupGetStringFieldW(&line, 2, key, _countof(key), NULL))
++            continue;
++        static const WCHAR prefix[] = ADVANCED_KEY L"\\";
++        if (StrCmpNIW(key, prefix, _countof(prefix) - 1))
++            continue;
++        LPCWSTR rest = key + _countof(prefix) - 1;
++        if (StrCmpNIW(rest, L"Folder", 6) && StrCmpNIW(rest, L"Visual", 6))
++            continue;
++        SetupGetStringFieldW(&line, 3, name, _countof(name), NULL);
++        INT flags = 0, number = 0;
++        if (!SetupGetIntField(&line, 4, &flags))
++            flags = 0;
++        HKEY target = Open(HKEY_LOCAL_MACHINE, key);
++        if (!target)
++            continue;
++        if ((flags & 0x00010001) == 0x00010001)
++        {
++            if (SetupGetIntField(&line, 5, &number))
++                RegSetValueExW(target, name, 0, REG_DWORD, reinterpret_cast<BYTE *>(&number), sizeof(number));
++        }
++        else if (SetupGetStringFieldW(&line, 5, value, _countof(value), NULL))
++        {
++            /* pictures named "%_MOD_PATH%,n" are in the library itself */
++            static const WCHAR module[] = L"%_MOD_PATH%";
++            WCHAR text[600];
++            if (!StrCmpNIW(value, module, _countof(module) - 1))
++                StringCchPrintfW(text, _countof(text), L"%s%s", library, value + _countof(module) - 1);
++            else
++                StringCchCopyW(text, _countof(text), value);
++            RegSetValueExW(target, name, 0, REG_SZ, reinterpret_cast<BYTE *>(text),
++                           (lstrlenW(text) + 1) * sizeof(WCHAR));
++        }
++        ++written;
++        RegCloseKey(target);
++    }
++    return written;
++}
++
++extern "C" void WINAPI Win98RegisterSettings(HWND, HINSTANCE, LPSTR, int)
++{
++    WCHAR library[MAX_PATH], script[MAX_PATH];
++    GetModuleFileNameW(_AtlBaseModule.GetModuleInstance(), library, _countof(library));
++    PathRemoveFileSpecW(library);
++    PathAppendW(library, L"Win98Res\\SHDOC401.DLL");
++    if (!WriteScript(library, script))
++    {
++        Report(L"no registration script in Win98Res\\SHDOC401.DLL", GetLastError());
++        return;
++    }
++    HINF inf = SetupOpenInfFileW(script, NULL, INF_STYLE_WIN4, NULL);
++    INFCONTEXT first;
++    if (inf == INVALID_HANDLE_VALUE || !SetupFindFirstLineW(inf, L"RegShell32Part2", NULL, &first))
++    {
++        Report(L"the registration script could not be read", GetLastError());
++    }
++    else
++    {
++        UseRestorePrivileges();
++        DWORD saved = 0, size = sizeof(saved);
++        SHGetValueW(HKEY_LOCAL_MACHINE, BACKUP_KEY, L"Advanced", NULL, &saved, &size);
++        for (int i = 0; i < 2; ++i)
++        {
++            WCHAR live[200], backup[200];
++            BranchPaths(i, live, backup, _countof(live));
++            if (!saved) /* only Windows' own list is worth keeping, not ours */
++                CopyTree(HKEY_LOCAL_MACHINE, live, HKEY_LOCAL_MACHINE, backup);
++            DeleteTree(HKEY_LOCAL_MACHINE, live);
++        }
++        saved = 1;
++        SHSetValueW(HKEY_LOCAL_MACHINE, BACKUP_KEY, L"Advanced", REG_DWORD, &saved, sizeof(saved));
++        DWORD written = ApplySection(inf, L"RegShell32Part2", library) + ApplySection(inf, L"RegShell32NT", library);
++        Report(L"Windows 98 folder settings written, values", written);
++    }
++    if (inf != INVALID_HANDLE_VALUE)
++        SetupCloseInfFile(inf);
++    DeleteFileW(script);
++}
++
++extern "C" void WINAPI Win98UnregisterSettings(HWND, HINSTANCE, LPSTR, int)
++{
++    DWORD saved = 0, size = sizeof(saved);
++    if (SHGetValueW(HKEY_LOCAL_MACHINE, BACKUP_KEY, L"Advanced", NULL, &saved, &size) != ERROR_SUCCESS || !saved)
++        return;
++    UseRestorePrivileges();
++    for (int i = 0; i < 2; ++i)
++    {
++        WCHAR live[200], backup[200];
++        BranchPaths(i, live, backup, _countof(live));
++        DeleteTree(HKEY_LOCAL_MACHINE, live);
++        CopyTree(HKEY_LOCAL_MACHINE, backup, HKEY_LOCAL_MACHINE, live);
++    }
++    DeleteTree(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ROS98");
++    Report(L"Windows' folder settings put back", 0);
++}
+diff --git a/dll/win32/browseui/win98reg.h b/dll/win32/browseui/win98reg.h
+new file mode 100644
+index 0000000..9b91828
+--- /dev/null
++++ b/dll/win32/browseui/win98reg.h
+@@ -0,0 +1,12 @@
++/* What the folder windows keep in the registry, laid out as Windows 98 does it. */
++#pragma once
++
++/* A folder's view: listed in Explorer\StreamMRU, kept in Explorer\Streams\<slot>. */
++BOOL Win98ReadFolderState(LPCITEMIDLIST pidl, void *data, DWORD size);
++void Win98WriteFolderState(LPCITEMIDLIST pidl, const void *data, DWORD size);
++void Win98ForgetFolderStates();
++
++/* For the installer, through rundll32: Folder Options' list of advanced settings,
++   written from 98's shd401 registration script, and Windows' own list put back. */
++extern "C" void WINAPI Win98RegisterSettings(HWND, HINSTANCE, LPSTR, int);
++extern "C" void WINAPI Win98UnregisterSettings(HWND, HINSTANCE, LPSTR, int);
+diff --git a/dll/win32/browseui/win98shell.cpp b/dll/win32/browseui/win98shell.cpp
+index 5d20be4..87306f4 100644
+--- a/dll/win32/browseui/win98shell.cpp
++++ b/dll/win32/browseui/win98shell.cpp
+@@ -6,6 +6,7 @@
+ #include "precomp.h"
+ #include "win98shell.h"
+ #include "win98web.h"
++#include "win98reg.h"
+ #include <uxtheme.h>
+ 
+ /* Commands of the folder view, with the numbers shell32 has used since Windows 95. */
+@@ -757,44 +758,28 @@ HMENU Win98ViewsMenu()
+ 
+ /* Under Explorer's Streams key, one value per folder. The layout is this
+    program's own; Windows 98's stream format has not been worked out. */
+-struct FolderState
++/* Folder Options' "Remember each folder's view settings". */
++static BOOL EachFolderRemembered()
+ {
+-    DWORD size;
+-    DWORD viewMode;
+-    DWORD iconSize;
+-    DWORD flags;
+-    SORTCOLUMN sort;
+-    RECT window;
+-    DWORD maximized;
+-};
+-
+-static BOOL FolderKeyName(LPCITEMIDLIST pidl, LPWSTR name, UINT length)
+-{
+-    CComPtr<IShellFolder> desktop;
+-    STRRET text;
+-    WCHAR full[MAX_PATH] = L"";
+-    if (!pidl || FAILED(SHGetDesktopFolder(&desktop)) ||
+-        FAILED(desktop->GetDisplayNameOf(pidl, SHGDN_FORPARSING, &text)) ||
+-        FAILED(StrRetToBufW(&text, pidl, full, _countof(full))) || !full[0])
+-        return FALSE;
+-    return SUCCEEDED(StringCchCopyW(name, length, full));
++    DWORD classic = 0, size = sizeof(classic);
++    SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
++                L"ClassicViewState", NULL, &classic, &size);
++    return classic == 0;
+ }
+ 
+-void CWin98Window::SaveFolderState()
++BOOL CWin98Window::CaptureState(FolderState &state)
+ {
+-    WCHAR name[MAX_PATH];
+-    if (!Win98Mode() || fDesktop || !fViewWindow || !FolderKeyName(fPidl, name, _countof(name)))
+-        return;
++    if (!Win98Mode() || fDesktop || !fViewWindow || !fPidl)
++        return FALSE;
+     CComPtr<IFolderView2> view;
+     if (FAILED(FolderView(&view)))
+-        return;
+-    FolderState state;
++        return FALSE;
+     ZeroMemory(&state, sizeof(state));
+     state.size = sizeof(state);
+     FOLDERVIEWMODE mode = FVM_ICON;
+     int iconSize = 32;
+     if (FAILED(view->GetViewModeAndIconSize(&mode, &iconSize)))
+-        return;
++        return FALSE;
+     state.viewMode = mode;
+     state.iconSize = iconSize;
+     view->GetCurrentFolderFlags(&state.flags);
+@@ -805,18 +790,24 @@ void CWin98Window::SaveFolderState()
+         state.window = placement.rcNormalPosition;
+         state.maximized = placement.showCmd == SW_SHOWMAXIMIZED;
+     }
+-    SHSetValueW(HKEY_CURRENT_USER, FOLDER_STATE_KEY, name, REG_BINARY, &state, sizeof(state));
++    return TRUE;
++}
++
++void CWin98Window::SaveFolderState()
++{
++    FolderState state;
++    if (EachFolderRemembered() && CaptureState(state))
++        Win98WriteFolderState(fPidl, &state, sizeof(state));
+ }
+ 
+ void CWin98Window::RestoreFolderState()
+ {
+-    WCHAR name[MAX_PATH];
+-    if (fDesktop || !FolderKeyName(fPidl, name, _countof(name)))
++    if (fDesktop || !fPidl)
+         return;
+     FolderState state;
+-    DWORD size = sizeof(state), type = 0;
+-    BOOL known = SHGetValueW(HKEY_CURRENT_USER, FOLDER_STATE_KEY, name, &type, &state, &size) == ERROR_SUCCESS &&
+-                 size == sizeof(state) && state.size == sizeof(state);
++    DWORD size, type = 0;
++    BOOL known = EachFolderRemembered() && Win98ReadFolderState(fPidl, &state, sizeof(state)) &&
++                 state.size == sizeof(state);
+     BOOL firstFolder = !fPlaced;
+     fPlaced = TRUE;
+     if (!known)
+@@ -851,15 +842,10 @@ void CWin98Window::RestoreFolderState()
+ 
+ void CWin98Window::SaveAsDefault()
+ {
+-    SaveFolderState();
+-    WCHAR name[MAX_PATH];
+     FolderState state;
+-    DWORD size = sizeof(state), type = 0;
+-    if (!FolderKeyName(fPidl, name, _countof(name)) ||
+-        SHGetValueW(HKEY_CURRENT_USER, FOLDER_STATE_KEY, name, &type, &state, &size) != ERROR_SUCCESS ||
+-        size != sizeof(state))
++    if (!CaptureState(state))
+         return;
+-    SHDeleteKeyW(HKEY_CURRENT_USER, FOLDER_STATE_KEY); /* every folder, as 98 does */
++    Win98ForgetFolderStates(); /* every folder, as 98 does */
+     SHSetValueW(HKEY_CURRENT_USER, DEFAULT_STATE_KEY, DEFAULT_STATE_VALUE, REG_BINARY, &state, sizeof(state));
+ }
+ 
+diff --git a/dll/win32/browseui/win98shell.h b/dll/win32/browseui/win98shell.h
+index d9aca59..e5a1add 100644
+--- a/dll/win32/browseui/win98shell.h
++++ b/dll/win32/browseui/win98shell.h
+@@ -10,6 +10,18 @@
+ 
+ class CWin98WebView;
+ 
++/* A folder's view as it is kept in the registry. */
++struct FolderState
++{
++    DWORD size;
++    DWORD viewMode;
++    DWORD iconSize;
++    DWORD flags;
++    SORTCOLUMN sort;
++    RECT window;
++    DWORD maximized;
++};
++
+ class CWin98Window : private Win98FolderDefaults
+ {
+ public:
+@@ -60,6 +72,7 @@ private:
+     int fStatusAll, fStatusSelected, fStatusWidth; /* what the status bar shows */
+     BOOL fStatusStale;                 /* it has to be worked out again */
+ 
++    BOOL CaptureState(FolderState &state);
+     void SaveFolderState();
+     void RestoreFolderState();
+     void SaveAsDefault() override;

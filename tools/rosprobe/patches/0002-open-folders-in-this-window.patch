@@ -1,0 +1,92 @@
+--- a/dll/win32/browseui/shellbrowser.cpp
++++ b/dll/win32/browseui/shellbrowser.cpp
+@@ -266,6 +266,7 @@
+     public IServiceProvider,
+     public IProfferServiceImpl<CShellBrowser>,
+     public IShellBrowserService,
++    public ICommDlgBrowser,
+     public IWebBrowser2,
+     public ITravelLogClient,
+     public IPersistHistory,
+@@ -423,6 +424,11 @@
+     // *** IServiceProvider methods ***
+     STDMETHOD(QueryService)(REFGUID guidService, REFIID riid, void **ppvObject) override;
+ 
++    // *** ICommDlgBrowser methods ***
++    STDMETHOD(OnDefaultCommand)(IShellView *psv) override;
++    STDMETHOD(OnStateChange)(IShellView *psv, ULONG uChange) override;
++    STDMETHOD(IncludeObject)(IShellView *psv, PCUITEMID_CHILD pidl) override;
++
+     // *** IShellBrowserService methods ***
+     STDMETHOD(GetPropertyBag)(long flags, REFIID riid, void **ppvObject) override;
+ 
+@@ -734,6 +740,7 @@
+         COM_INTERFACE_ENTRY_IID(IID_IDropTarget, IDropTarget)
+         COM_INTERFACE_ENTRY_IID(IID_IServiceProvider, IServiceProvider)
+         COM_INTERFACE_ENTRY_IID(IID_IProfferService, IProfferService)
++        COM_INTERFACE_ENTRY_IID(IID_ICommDlgBrowser, ICommDlgBrowser)
+         // IShellBrowserService is deliberately not offered. Only one of its methods is
+         // declared here, but the folder view in Windows 10 calls its 17th, past the end
+         // of this method table, and crashes. Windows skips the step when refused.
+@@ -2537,6 +2544,8 @@
+         return fClientBars[BIInternetToolbar].clientBar->QueryInterface(riid, ppvObject);
+     if (IsEqualIID(riid, IID_IShellBrowser))
+         return this->QueryInterface(riid, ppvObject);
++    if (IsEqualIID(riid, IID_ICommDlgBrowser))
++        return this->QueryInterface(riid, ppvObject);
+     return E_NOINTERFACE;
+ }
+ 
+@@ -2546,6 +2555,52 @@
+     return SHGetPathFromIDListWrapW(pidl, szPath) && PathIsUNCW(szPath);
+ }
+ 
++// The folder view asks this first on a double-click or Enter. Left to itself,
++// Windows 10 can hand a folder to its own File Explorer instead of this window.
++// S_OK means handled; S_FALSE leaves the item to the view (files, several items).
++HRESULT STDMETHODCALLTYPE CShellBrowser::OnDefaultCommand(IShellView *psv)
++{
++    if (psv == NULL || fCurrentShellFolder == NULL)
++        return S_FALSE;
++
++    CComHeapPtr<ITEMIDLIST> child;
++    {
++        CComPtr<IFolderView> folderView;
++        CComPtr<IEnumIDList> selection;
++        int count = 0;
++        if (FAILED(psv->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))) ||
++            FAILED(folderView->ItemCount(SVGIO_SELECTION, &count)) || count != 1 ||
++            FAILED(folderView->Items(SVGIO_SELECTION, IID_PPV_ARG(IEnumIDList, &selection))))
++            return S_FALSE;
++
++        LPITEMIDLIST item = NULL;
++        if (selection->Next(1, &item, NULL) != S_OK)
++            return S_FALSE;
++        child.Attach(item);
++    }
++
++    // Archives report themselves as folders that are also streams; leave those alone.
++    PCUITEMID_CHILD item = static_cast<LPITEMIDLIST>(child);
++    SFGAOF attributes = SFGAO_FOLDER | SFGAO_STREAM;
++    if (FAILED(fCurrentShellFolder->GetAttributesOf(1, &item, &attributes)) ||
++        (attributes & (SFGAO_FOLDER | SFGAO_STREAM)) != SFGAO_FOLDER)
++        return S_FALSE;
++
++    OutputDebugStringW(L"browseui: opening the folder from this window\n");
++    // SBSP_DEFBROWSER keeps the "open each folder in its own window" setting working.
++    return SUCCEEDED(BrowseObject(item, SBSP_RELATIVE | SBSP_DEFBROWSER)) ? S_OK : S_FALSE;
++}
++
++HRESULT STDMETHODCALLTYPE CShellBrowser::OnStateChange(IShellView *psv, ULONG uChange)
++{
++    return S_OK;
++}
++
++HRESULT STDMETHODCALLTYPE CShellBrowser::IncludeObject(IShellView *psv, PCUITEMID_CHILD pidl)
++{
++    return S_OK;
++}
++
+ HRESULT STDMETHODCALLTYPE CShellBrowser::GetPropertyBag(long flags, REFIID riid, void **ppvObject)
+ {
+     if (ppvObject == NULL)

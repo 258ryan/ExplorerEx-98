@@ -1,0 +1,51 @@
+diff --git a/dll/win32/browseui/desktopipc.cpp b/dll/win32/browseui/desktopipc.cpp
+index f344cbd..3014201 100644
+--- a/dll/win32/browseui/desktopipc.cpp
++++ b/dll/win32/browseui/desktopipc.cpp
+@@ -87,6 +87,13 @@ HWND FindShellProxy(LPITEMIDLIST pidl)
+     return NULL;
+ }
+ 
++BOOL Win98HostElsewhere()
++{
++    HWND proxy = FindWindow(PROXY_DESKTOP_CLASS, NULL);
++    DWORD process = 0;
++    return proxy && GetWindowThreadProcessId(proxy, &process) && process != GetCurrentProcessId();
++}
++
+ void Win98CreateHostWindow()
+ {
+     if (g_hwndProxyDesktop)
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index f214a5d..5efcd7b 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -479,11 +479,13 @@ static BOOL IsWindows98Folder(LPCITEMIDLIST pidl)
+ 
+ /*
+  * ExplorerEx calls this from its hook in ExplorerFrame, on the thread Windows
+- * made for a folder window of its own. S_OK: the folder opens here instead.
++ * made for a folder window of its own. S_OK: the folder opens in a Windows 98
++ * window instead, here or, from another Explorer process, in the shell's.
+  */
+ extern "C" HRESULT WINAPI Win98TakeFolder(LPCITEMIDLIST pidl, BOOL explore)
+ {
+-    if (!hosted || !pidl || !(IsWindows98Folder(pidl) || IsControlPanelCategory(pidl)))
++    if (!pidl || !(hosted || (Win98Mode() && Win98HostElsewhere())) ||
++        !(IsWindows98Folder(pidl) || IsControlPanelCategory(pidl)))
+         return S_FALSE;
+     LPITEMIDLIST copy = ILClone(pidl);
+     if (!copy)
+diff --git a/dll/win32/browseui/win98host.h b/dll/win32/browseui/win98host.h
+index 816a982..9775367 100644
+--- a/dll/win32/browseui/win98host.h
++++ b/dll/win32/browseui/win98host.h
+@@ -9,6 +9,8 @@ BOOL Win98Hosted();
+ /* The host's activation context for the calling browser thread. */
+ ULONG_PTR Win98EnterContext();
+ void Win98LeaveContext(ULONG_PTR context);
++/* desktopipc.cpp: TRUE when another process, the shell, hosts the folder windows. */
++BOOL Win98HostElsewhere();
+ /* desktopipc.cpp: the window later folder requests are sent to. */
+ void Win98CreateHostWindow();
+ /* Exported: starts hosting folder windows in this process. */

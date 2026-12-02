@@ -1,0 +1,520 @@
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index e3af339..b2ee31c 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -374,6 +374,9 @@ extern "C" HRESULT WINAPI Win98StartFolderHost()
+         return HRESULT_FROM_WIN32(GetLastError());
+     CloseHandle(thread);
+     WaitForSingleObject(start.ready, 10000);
++    /* The caller is the shell's desktop thread: its desktop gets the 98 menus. */
++    if (hosted)
++        Win98HookDesktop();
+     return S_OK;
+ }
+ 
+diff --git a/dll/win32/browseui/win98shell.cpp b/dll/win32/browseui/win98shell.cpp
+index dfd1517..cdab650 100644
+--- a/dll/win32/browseui/win98shell.cpp
++++ b/dll/win32/browseui/win98shell.cpp
+@@ -56,7 +56,7 @@ static void SetWebViewWanted(BOOL wanted)
+ 
+ CWin98Window::CWin98Window(HWND frame, IDispatch *automation)
+     : fFrame(frame), fAutomation(automation), fPidl(NULL), fViewWindow(NULL), fStatusBar(NULL),
+-      fWeb(NULL), fCookie(0), fNewSubmenu(NULL), fZoneIcon(NULL)
++      fWeb(NULL), fCookie(0), fNewSubmenu(NULL), fZoneIcon(NULL), fDesktop(FALSE), fPlaced(FALSE)
+ {
+ }
+ 
+@@ -70,6 +70,8 @@ CWin98Window::~CWin98Window()
+ 
+ void CWin98Window::BeforeBrowse(IShellView *view, IShellFolder *folder, LPCITEMIDLIST pidl)
+ {
++    /* The view just left is still this object's; its folder's settings are kept. */
++    SaveFolderState();
+     DestroyWeb(); /* gives the old view window back to the frame before it is destroyed */
+     fViewWindow = NULL;
+     fView = view;
+@@ -100,13 +102,17 @@ void CWin98Window::AfterBrowse(HWND viewWindow, HWND statusBar)
+     }
+     if (Win98Hosted())
+         EnumChildWindows(fFrame, Unthemed, 0); /* classic controls in our windows only */
++    RestoreFolderState();
+     CreateWeb();
++    SubclassView();
+     SetTimer(fFrame, STATUS_TIMER, 500, NULL);
+     UpdateStatus();
+ }
+ 
+ void CWin98Window::Closing()
+ {
++    SaveFolderState();
++    fViewWindow = NULL; /* nothing more to save */
+     DestroyWeb();
+     if (fFrame && ::IsWindow(fFrame))
+         KillTimer(fFrame, STATUS_TIMER);
+@@ -192,6 +198,7 @@ void CWin98Window::SelectionChanged()
+ 
+ void CWin98Window::Timer()
+ {
++    TidyColumnHeaders();
+     UpdateStatus();
+ }
+ 
+@@ -680,3 +687,413 @@ HMENU Win98ViewsMenu()
+     DestroyMenu(folder);
+     return popup;
+ }
++
++/* --- what each folder remembers --------------------------------------------- */
++
++/* Under Explorer's Streams key, one value per folder. The layout is this
++   program's own; Windows 98's stream format has not been worked out. */
++#define FOLDER_STATE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Streams\\ROS98Folders"
++
++struct FolderState
++{
++    DWORD size;
++    DWORD viewMode;
++    DWORD iconSize;
++    DWORD flags;
++    SORTCOLUMN sort;
++    RECT window;
++    DWORD maximized;
++};
++
++static BOOL FolderKeyName(LPCITEMIDLIST pidl, LPWSTR name, UINT length)
++{
++    CComPtr<IShellFolder> desktop;
++    STRRET text;
++    WCHAR full[MAX_PATH] = L"";
++    if (!pidl || FAILED(SHGetDesktopFolder(&desktop)) ||
++        FAILED(desktop->GetDisplayNameOf(pidl, SHGDN_FORPARSING, &text)) ||
++        FAILED(StrRetToBufW(&text, pidl, full, _countof(full))) || !full[0])
++        return FALSE;
++    return SUCCEEDED(StringCchCopyW(name, length, full));
++}
++
++void CWin98Window::SaveFolderState()
++{
++    WCHAR name[MAX_PATH];
++    if (!Win98Mode() || fDesktop || !fViewWindow || !FolderKeyName(fPidl, name, _countof(name)))
++        return;
++    CComPtr<IFolderView2> view;
++    if (FAILED(FolderView(&view)))
++        return;
++    FolderState state;
++    ZeroMemory(&state, sizeof(state));
++    state.size = sizeof(state);
++    FOLDERVIEWMODE mode = FVM_ICON;
++    int iconSize = 32;
++    if (FAILED(view->GetViewModeAndIconSize(&mode, &iconSize)))
++        return;
++    state.viewMode = mode;
++    state.iconSize = iconSize;
++    view->GetCurrentFolderFlags(&state.flags);
++    view->GetSortColumns(&state.sort, 1);
++    WINDOWPLACEMENT placement = { sizeof(placement) };
++    if (GetWindowPlacement(fFrame, &placement))
++    {
++        state.window = placement.rcNormalPosition;
++        state.maximized = placement.showCmd == SW_SHOWMAXIMIZED;
++    }
++    SHSetValueW(HKEY_CURRENT_USER, FOLDER_STATE_KEY, name, REG_BINARY, &state, sizeof(state));
++}
++
++void CWin98Window::RestoreFolderState()
++{
++    WCHAR name[MAX_PATH];
++    if (fDesktop || !FolderKeyName(fPidl, name, _countof(name)))
++        return;
++    FolderState state;
++    DWORD size = sizeof(state), type = 0;
++    BOOL known = SHGetValueW(HKEY_CURRENT_USER, FOLDER_STATE_KEY, name, &type, &state, &size) == ERROR_SUCCESS &&
++                 size == sizeof(state) && state.size == sizeof(state);
++    BOOL firstFolder = !fPlaced;
++    fPlaced = TRUE;
++    if (!known)
++        return;
++    CComPtr<IFolderView2> view;
++    if (SUCCEEDED(FolderView(&view)))
++    {
++        view->SetViewModeAndIconSize(static_cast<FOLDERVIEWMODE>(state.viewMode), state.iconSize);
++        view->SetCurrentFolderFlags(FWF_AUTOARRANGE, state.flags & FWF_AUTOARRANGE);
++        if (state.sort.propkey.pid)
++            view->SetSortColumns(&state.sort, 1);
++    }
++    /* A window takes the size of the folder it opens on, not of every folder after. */
++    if (firstFolder && state.window.right > state.window.left)
++    {
++        WINDOWPLACEMENT placement = { sizeof(placement) };
++        if (GetWindowPlacement(fFrame, &placement))
++        {
++            placement.rcNormalPosition = state.window;
++            placement.showCmd = state.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
++            SetWindowPlacement(fFrame, &placement);
++        }
++    }
++}
++
++/* Windows Vista added a drop-down to each column heading; 98 has none. */
++void CWin98Window::TidyColumnHeaders()
++{
++    HWND list = fViewWindow ? FindWindowExW(fViewWindow, NULL, L"SysListView32", NULL) : NULL;
++    HWND header = list ? ListView_GetHeader(list) : NULL;
++    if (!header)
++        return;
++    int count = Header_GetItemCount(header);
++    for (int i = 0; i < count; ++i)
++    {
++        HDITEMW item = { 0 };
++        item.mask = HDI_FORMAT;
++        if (SendMessageW(header, HDM_GETITEMW, i, reinterpret_cast<LPARAM>(&item)) && (item.fmt & 0x1000000))
++        {
++            item.fmt &= ~0x1000000; /* HDF_SPLITBUTTON */
++            SendMessageW(header, HDM_SETITEMW, i, reinterpret_cast<LPARAM>(&item));
++        }
++    }
++}
++
++/* --- right-click menus ------------------------------------------------------ */
++
++#define CONTEXT_FIRST 1
++#define CONTEXT_LAST  0x6FFF
++
++/* Commands later versions of Windows added, by verb and by menu text. */
++static BOOL IsLaterThan98(LPCWSTR verb, LPCWSTR text)
++{
++    static const LPCWSTR verbs[] =
++    {
++        L"Windows.ModernShare", L"ModernShare", L"Windows.Share", L"PinToStartScreen", L"pintostartscreen",
++        L"pintohome", L"pintohomefile", L"taskbarpin", L"pintotaskbar", L"startpin", L"PreviousVersions",
++        L"copyaspath", L"Windows.CopyAsPath", L"PlayTo", L"groupby", L"Windows.PinToStartScreen",
++        L"Windows.RibbonDelete", L"OpenWithCortana", L"pintoquickaccess", L"3D Edit", L"setdesktopwallpaper",
++        L"rotate90", L"rotate270", L"epp"
++    };
++    static const LPCWSTR texts[] =
++    {
++        L"Group by", L"Give access to", L"Include in library", L"Restore previous versions", L"Share",
++        L"Share with", L"Cast to Device", L"Pin to Start", L"Pin to Quick access", L"Pin to taskbar",
++        L"Scan with Microsoft Defender", L"Open in Terminal", L"Open PowerShell window here",
++        L"Open command window here", L"Display settings", L"Personalize", L"Troubleshoot compatibility",
++        L"Copy as path"
++    };
++    for (int i = 0; verb[0] && i < (int)_countof(verbs); ++i)
++        if (!_wcsicmp(verb, verbs[i]))
++            return TRUE;
++    WCHAR plain[128];
++    int j = 0;
++    for (int i = 0; text[i] && text[i] != L'\t' && j < (int)_countof(plain) - 1; ++i)
++        if (text[i] != L'&')
++            plain[j++] = text[i];
++    while (j && (plain[j - 1] == L'.' || plain[j - 1] == L' '))
++        --j;
++    plain[j] = UNICODE_NULL;
++    for (int i = 0; i < (int)_countof(texts); ++i)
++        if (!_wcsicmp(plain, texts[i]))
++            return TRUE;
++    return FALSE;
++}
++
++/* For the report: what a right-click menu offers. */
++static void LogMenu(HMENU menu)
++{
++    for (int i = 0; i < GetMenuItemCount(menu); ++i)
++    {
++        WCHAR text[128] = L"", line[180];
++        if (GetMenuStringW(menu, i, text, _countof(text), MF_BYPOSITION))
++        {
++            StringCchPrintfW(line, _countof(line), L"browseui: menu item %s\n", text);
++            OutputDebugStringW(line);
++        }
++    }
++}
++
++static void VerbOf(IContextMenu *commands, UINT id, LPWSTR verb, UINT length)
++{
++    verb[0] = UNICODE_NULL;
++    if (id < CONTEXT_FIRST || id > CONTEXT_LAST)
++        return;
++    if (FAILED(commands->GetCommandString(id - CONTEXT_FIRST, GCS_VERBW, NULL,
++                                          reinterpret_cast<LPSTR>(verb), length)))
++        verb[0] = UNICODE_NULL;
++}
++
++void CWin98Window::SelectionMenu(POINT point)
++{
++    CComPtr<IContextMenu> commands;
++    if (FAILED(fView->GetItemObject(SVGIO_SELECTION, IID_PPV_ARG(IContextMenu, &commands))))
++        return;
++    HMENU menu = CreatePopupMenu();
++    if (!menu)
++        return;
++    IUnknown_SetSite(commands, fView);
++    UINT flags = CMF_NORMAL | CMF_CANRENAME | (GetKeyState(VK_SHIFT) < 0 ? CMF_EXTENDEDVERBS : 0);
++    if (SUCCEEDED(commands->QueryContextMenu(menu, 0, CONTEXT_FIRST, CONTEXT_LAST, flags)))
++    {
++        for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i)
++        {
++            WCHAR text[128] = L"", verb[128] = L"";
++            GetMenuStringW(menu, i, text, _countof(text), MF_BYPOSITION);
++            if (!GetSubMenu(menu, i))
++                VerbOf(commands, GetMenuItemID(menu, i), verb, _countof(verb));
++            if (IsLaterThan98(verb, text))
++                DeleteMenu(menu, i, MF_BYPOSITION);
++        }
++        Win98TidySeparators(menu);
++        OutputDebugStringW(L"browseui: Windows 98 right-click menu for the selection\n");
++        LogMenu(menu);
++        fPopup = commands;
++        UINT chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y,
++                                       fViewWindow, NULL);
++        fPopup.Release();
++        if (chosen >= CONTEXT_FIRST && chosen <= CONTEXT_LAST)
++        {
++            WCHAR verb[128];
++            VerbOf(commands, chosen, verb, _countof(verb));
++            CComPtr<ICommDlgBrowser> browser;
++            CComPtr<IFolderView2> view;
++            if (!_wcsicmp(verb, L"rename") && SUCCEEDED(FolderView(&view)))
++                view->DoRename();
++            else if (!fDesktop && !_wcsicmp(verb, L"open") && fAutomation &&
++                     SUCCEEDED(fAutomation->QueryInterface(IID_PPV_ARG(ICommDlgBrowser, &browser))) &&
++                     browser->OnDefaultCommand(fView) == S_OK)
++                ; /* a single folder opens in this window, as with a double-click */
++            else
++            {
++                CMINVOKECOMMANDINFOEX invoke = { sizeof(invoke) };
++                invoke.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
++                invoke.hwnd = fFrame;
++                invoke.lpVerb = MAKEINTRESOURCEA(chosen - CONTEXT_FIRST);
++                invoke.lpVerbW = MAKEINTRESOURCEW(chosen - CONTEXT_FIRST);
++                invoke.nShow = SW_SHOWNORMAL;
++                invoke.ptInvoke = point;
++                commands->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO *>(&invoke));
++            }
++        }
++    }
++    IUnknown_SetSite(commands, NULL);
++    DestroyMenu(menu);
++}
++
++/* The folder's own menu: shell32 98's menu 215, with New and Properties. */
++void CWin98Window::BackgroundMenu(POINT point)
++{
++    HMENU resource = LoadMenuW(Win98Shell32(), MAKEINTRESOURCEW(215));
++    if (!resource)
++        return;
++    HMENU menu = GetSubMenu(resource, 0);
++    if (menu)
++    {
++        RemoveMenu(menu, 0x7043, MF_BYCOMMAND); /* Show Icons: Active Desktop only */
++        HMENU arrange = SHGetMenuFromID(menu, CMD98_ARRANGEMENU);
++        if (arrange)
++        {
++            static const LPCWSTR by[4] = { L"by &Name", L"by &Type", L"by Si&ze", L"by &Date" };
++            for (int i = 0; i < 4; ++i)
++                InsertMenuW(arrange, i, MF_BYPOSITION | MF_STRING, ID_ARRANGE_NAME + i, by[i]);
++            InsertMenuW(arrange, 4, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
++        }
++        CComPtr<IContextMenu> newMenu = fNewMenu;
++        HMENU newSubmenu = fNewSubmenu;
++        AddSeparator(menu);
++        HMENU holder = CreatePopupMenu();
++        if (holder)
++        {
++            AddNewMenu(holder);
++            if (fNewSubmenu)
++                MoveItem(holder, 0, menu);
++            DestroyMenu(holder);
++        }
++        AddSeparator(menu);
++        AppendMenuW(menu, MF_STRING, CMD98_PROPERTIES, L"P&roperties");
++        Win98TidySeparators(menu);
++        InitMenuPopup(menu);
++        OutputDebugStringW(L"browseui: Windows 98 right-click menu for the folder\n");
++        LogMenu(menu);
++        UINT chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y,
++                                       fViewWindow, NULL);
++        if (chosen == CMD98_PROPERTIES && fDesktop)
++            ShellExecuteW(fFrame, NULL, L"rundll32.exe", L"shell32.dll,Control_RunDLL desk.cpl", NULL,
++                          SW_SHOWNORMAL);
++        else if (chosen == CMD98_PROPERTIES)
++            InvokeVerb(SVGIO_BACKGROUND, "properties");
++        else if (chosen == 0x7103) /* Refresh in menu 215 */
++            fView->Refresh();
++        else if (chosen == CMD98_UNDO)
++            SendMessageW(fViewWindow, WM_COMMAND, chosen, 0);
++        else if (chosen)
++            Command(chosen);
++        /* The menu bar's New menu stays the one in use. */
++        if (newMenu)
++        {
++            fNewMenu = newMenu;
++            fNewSubmenu = newSubmenu;
++        }
++    }
++    DestroyMenu(resource);
++}
++
++void CWin98Window::ContextMenu(HWND viewWindow, LPARAM position)
++{
++    POINT point = { static_cast<short>(LOWORD(position)), static_cast<short>(HIWORD(position)) };
++    BOOL selection = SelectedCount() > 0;
++    if (position == static_cast<LPARAM>(-1))
++    {
++        RECT bounds;
++        GetWindowRect(viewWindow, &bounds);
++        point.x = bounds.left + 8;
++        point.y = bounds.top + 8;
++    }
++    if (selection)
++        SelectionMenu(point);
++    else
++        BackgroundMenu(point);
++}
++
++LRESULT CALLBACK CWin98Window::ViewProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
++                                        UINT_PTR id, DWORD_PTR data)
++{
++    CWin98Window *self = reinterpret_cast<CWin98Window *>(data);
++    if (message == WM_NCDESTROY)
++        RemoveWindowSubclass(window, ViewProc, id);
++    else if (message == WM_CONTEXTMENU && self->fView && Win98Shell32())
++    {
++        /* The column headings keep their own menu. */
++        WCHAR name[32] = L"";
++        GetClassNameW(reinterpret_cast<HWND>(wParam), name, _countof(name));
++        if (lstrcmpiW(name, L"SysHeader32"))
++        {
++            self->ContextMenu(window, lParam);
++            return 0;
++        }
++    }
++    else if (self->fPopup && (message == WM_INITMENUPOPUP || message == WM_DRAWITEM ||
++                              message == WM_MEASUREITEM || message == WM_MENUCHAR))
++    {
++        CComPtr<IContextMenu3> handler3;
++        CComPtr<IContextMenu2> handler2;
++        LRESULT answer = 0;
++        if (SUCCEEDED(self->fPopup->QueryInterface(IID_PPV_ARG(IContextMenu3, &handler3))) &&
++            SUCCEEDED(handler3->HandleMenuMsg2(message, wParam, lParam, &answer)))
++            return message == WM_MENUCHAR ? answer : (message == WM_INITMENUPOPUP ? 0 : TRUE);
++        if (SUCCEEDED(self->fPopup->QueryInterface(IID_PPV_ARG(IContextMenu2, &handler2))) &&
++            SUCCEEDED(handler2->HandleMenuMsg(message, wParam, lParam)))
++            return message == WM_INITMENUPOPUP ? 0 : TRUE;
++    }
++    else if (message == WM_INITMENUPOPUP && self->InitMenuPopup(reinterpret_cast<HMENU>(wParam)))
++        return 0; /* the folder menu's View, Arrange Icons and New */
++    return DefSubclassProc(window, message, wParam, lParam);
++}
++
++void CWin98Window::SubclassView()
++{
++    if (fViewWindow)
++        SetWindowSubclass(fViewWindow, ViewProc, 98, reinterpret_cast<DWORD_PTR>(this));
++}
++
++/* --- the desktop ------------------------------------------------------------ */
++
++void CWin98Window::ShowDesktop(IShellView *view, HWND viewWindow, LPCITEMIDLIST pidl)
++{
++    fDesktop = TRUE;
++    fView = view;
++    fViewWindow = viewWindow;
++    ILFree(fPidl);
++    fPidl = pidl ? ILClone(pidl) : NULL;
++    SubclassView();
++}
++
++static UINT_PTR desktopTimer;
++static int desktopAttempts;
++
++/* Runs on the shell's desktop thread, where the desktop view can be subclassed. */
++static void CALLBACK FindDesktop(HWND, UINT, UINT_PTR, DWORD)
++{
++    HWND desktop = GetShellWindow();
++    HWND viewWindow = desktop ? FindWindowExW(desktop, NULL, L"SHELLDLL_DefView", NULL) : NULL;
++    for (HWND worker = NULL; !viewWindow && (worker = FindWindowExW(NULL, worker, L"WorkerW", NULL)) != NULL; )
++        viewWindow = FindWindowExW(worker, NULL, L"SHELLDLL_DefView", NULL);
++    if (!viewWindow || GetWindowThreadProcessId(viewWindow, NULL) != GetCurrentThreadId())
++    {
++        if (++desktopAttempts > 60)
++            KillTimer(NULL, desktopTimer);
++        return;
++    }
++    CComPtr<IShellWindows> windows;
++    CComPtr<IDispatch> found;
++    CComPtr<IShellBrowser> browser;
++    CComPtr<IShellView> view;
++    VARIANT empty;
++    VariantInit(&empty);
++    long handle = 0;
++    if (FAILED(CoCreateInstance(CLSID_98_ShellWindows, NULL, CLSCTX_ALL, IID_98_IShellWindows,
++                                reinterpret_cast<void **>(&windows))) ||
++        windows->FindWindowSW(&empty, &empty, SWC_DESKTOP, &handle, SWFO_NEEDDISPATCH, &found) != S_OK ||
++        FAILED(IUnknown_QueryService(found, SID_STopLevelBrowser, IID_PPV_ARG(IShellBrowser, &browser))) ||
++        FAILED(browser->QueryActiveShellView(&view)))
++    {
++        if (++desktopAttempts > 60)
++            KillTimer(NULL, desktopTimer);
++        return;
++    }
++    KillTimer(NULL, desktopTimer);
++    LPITEMIDLIST pidl = NULL;
++    SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &pidl);
++    CWin98Window *object = new CWin98Window(desktop, NULL); /* lives as long as the desktop */
++    if (object)
++        object->ShowDesktop(view, viewWindow, pidl);
++    ILFree(pidl);
++    OutputDebugStringW(L"browseui: Windows 98 menus on the desktop\n");
++}
++
++void Win98HookDesktop()
++{
++    if (Win98Mode() && !desktopTimer)
++        desktopTimer = SetTimer(NULL, 0, 1000, FindDesktop);
++}
+diff --git a/dll/win32/browseui/win98shell.h b/dll/win32/browseui/win98shell.h
+index 526d177..bdd009b 100644
+--- a/dll/win32/browseui/win98shell.h
++++ b/dll/win32/browseui/win98shell.h
+@@ -33,6 +33,11 @@ public:
+     BOOL Command(UINT id);
+     BOOL MenuMessage(UINT message, WPARAM wParam, LPARAM lParam, LRESULT *result);
+ 
++    /* The desktop's view: menus and commands without a folder window. */
++    void ShowDesktop(IShellView *view, HWND viewWindow, LPCITEMIDLIST pidl);
++    /* The view's right-click menu, as Windows 98 offers it. */
++    void ContextMenu(HWND viewWindow, LPARAM position);
++
+ private:
+     HWND fFrame;
+     IDispatch *fAutomation; /* the browser itself: not referenced, it owns us */
+@@ -47,6 +52,18 @@ private:
+     CComPtr<IContextMenu> fNewMenu;
+     HMENU fNewSubmenu;
+     HICON fZoneIcon;
++    BOOL fDesktop;
++    BOOL fPlaced;                      /* the window has had its folder's saved size */
++    CComPtr<IContextMenu> fPopup;      /* the right-click menu being shown */
++
++    void SaveFolderState();
++    void RestoreFolderState();
++    void SubclassView();
++    void TidyColumnHeaders();
++    void BackgroundMenu(POINT point);
++    void SelectionMenu(POINT point);
++    static LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
++                                     UINT_PTR id, DWORD_PTR self);
+ 
+     void Announce();
+     void DestroyWeb();
+@@ -59,5 +76,8 @@ private:
+     void InvokeVerb(UINT item, LPCSTR verb);
+ };
+ 
++/* Gives the desktop of this thread's shell the Windows 98 right-click menus. */
++void Win98HookDesktop();
++
+ /* The Views button's drop-down, or NULL when not in the 98 look. */
+ HMENU Win98ViewsMenu();

@@ -1,0 +1,13 @@
+/.vs
+/build/
+/explorer/x64
+/.idea
+x64/
+Release/
+Debug/
+ReleaseDebug/
+ReleaseDLL/
+src/Shell/Explorer/immersive/libMinHook.x64.lib
+*.user
+*.vcproj.user
+/packages/

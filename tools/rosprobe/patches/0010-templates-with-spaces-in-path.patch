@@ -1,0 +1,58 @@
+diff --git a/dll/win32/browseui/win98web.cpp b/dll/win32/browseui/win98web.cpp
+index 9867fd8..25af996 100644
+--- a/dll/win32/browseui/win98web.cpp
++++ b/dll/win32/browseui/win98web.cpp
+@@ -836,7 +836,38 @@ static LPCWSTR TemplateDirectory()
+         SUCCEEDED(StringCchCatW(directory, _countof(directory), L"\\Web")) &&
+         PathCombineW(probe, directory, L"folder.htt") && PathFileExistsW(probe))
+         return directory;
+-    return Win98WebFolder();
++    if (!Win98WebFolder() || !wcschr(Win98WebFolder(), L' '))
++        return Win98WebFolder();
++
++    /* The pages write url(file://%TEMPLATEDIR%\...) without quotes, which does not
++       work with a space in the folder's name (98's has none): use a copy in the
++       temporary directory. */
++    static WCHAR copy[MAX_PATH] = L"";
++    if (copy[0])
++        return copy;
++    WCHAR target[MAX_PATH], pattern[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
++    if (!GetTempPathW(_countof(target), target) ||
++        FAILED(StringCchCatW(target, _countof(target), L"ros98web")))
++        return Win98WebFolder();
++    CreateDirectoryW(target, NULL);
++    StringCchCatW(target, _countof(target), L"\\Web");
++    CreateDirectoryW(target, NULL);
++    StringCchPrintfW(pattern, _countof(pattern), L"%s\\*", Win98WebFolder());
++    WIN32_FIND_DATAW found;
++    HANDLE search = FindFirstFileW(pattern, &found);
++    if (search == INVALID_HANDLE_VALUE)
++        return Win98WebFolder();
++    do
++    {
++        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
++            continue;
++        StringCchPrintfW(from, _countof(from), L"%s\\%s", Win98WebFolder(), found.cFileName);
++        StringCchPrintfW(to, _countof(to), L"%s\\%s", target, found.cFileName);
++        CopyFileW(from, to, FALSE);
++    } while (FindNextFileW(search, &found));
++    FindClose(search);
++    StringCchCopyW(copy, _countof(copy), target);
++    return copy;
+ }
+ 
+ /*
+@@ -927,13 +958,6 @@ static BOOL MakePage(HWND frame, LPCITEMIDLIST pidl, LPWSTR page)
+                    SHGFI_PIDL | SHGFI_DISPLAYNAME);
+     // 98 puts these three fields in as they are and leaves any other %...% alone.
+     CStringW title(information.szDisplayName);
+-    // The pages write url(file://%TEMPLATEDIR%\...) without quotes, so a space in the
+-    // folder's name must be escaped there.
+-    CStringW address(templates);
+-    address.Replace(L" ", L"%20");
+-    CStringW fromFile(L"file://");
+-    fromFile += address;
+-    text.Replace(L"file://%TEMPLATEDIR%", fromFile);
+     text.Replace(L"%TEMPLATEDIR%", templates);
+     text.Replace(L"%THISDIRPATH%", folder);
+     text.Replace(L"%THISDIRNAME%", title);

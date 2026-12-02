@@ -1,0 +1,15 @@
+diff --git a/dll/win32/browseui/win98view/CDesktopBrowser.cpp b/dll/win32/browseui/win98view/CDesktopBrowser.cpp
+index 0e9aae9..6a4f437 100644
+--- a/dll/win32/browseui/win98view/CDesktopBrowser.cpp
++++ b/dll/win32/browseui/win98view/CDesktopBrowser.cpp
+@@ -128,7 +128,9 @@ END_MSG_MAP()
+ BEGIN_COM_MAP(CDesktopBrowser)
+     COM_INTERFACE_ENTRY_IID(IID_IOleWindow, IOleWindow)
+     COM_INTERFACE_ENTRY_IID(IID_IShellBrowser, IShellBrowser)
+-    COM_INTERFACE_ENTRY_IID(IID_IShellBrowserService, IShellBrowserService)
++    // IShellBrowserService is deliberately not offered, as in the folder windows:
++    // only one of its methods is declared here, and Windows calls past the end of
++    // this table. Windows skips the step when refused.
+     COM_INTERFACE_ENTRY_IID(IID_IServiceProvider, IServiceProvider)
+ END_COM_MAP()
+ };

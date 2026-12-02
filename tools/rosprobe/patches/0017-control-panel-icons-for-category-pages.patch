@@ -1,0 +1,52 @@
+diff --git a/dll/win32/browseui/win98host.cpp b/dll/win32/browseui/win98host.cpp
+index 8c86112..f214a5d 100644
+--- a/dll/win32/browseui/win98host.cpp
++++ b/dll/win32/browseui/win98host.cpp
+@@ -45,9 +45,38 @@ void Win98LeaveContext(ULONG_PTR context)
+         DeactivateActCtx(0, context);
+ }
+ 
++/* Windows' category pages of the Control Panel, which Windows 98 did not have. */
++static BOOL IsControlPanelCategory(LPCITEMIDLIST pidl)
++{
++    static const WCHAR root[] = L"::{26EE0668-A00A-44D7-9371-BEB064C98683}";
++    const int length = _countof(root) - 1;
++    CComPtr<IShellFolder> desktop;
++    STRRET text;
++    WCHAR name[MAX_PATH];
++    if (FAILED(SHGetDesktopFolder(&desktop)) ||
++        FAILED(desktop->GetDisplayNameOf(pidl, SHGDN_FORPARSING, &text)) ||
++        FAILED(StrRetToBufW(&text, pidl, name, _countof(name))) || StrCmpNIW(name, root, length))
++        return FALSE;
++    /* the root or a numbered category, not one of the settings pages below it */
++    LPCWSTR rest = name + length;
++    if (*rest == L'\\')
++        ++rest;
++    while (*rest >= L'0' && *rest <= L'9')
++        ++rest;
++    return !*rest;
++}
++
+ /* Opens a folder window on a thread of this process. Takes ownership of pidl. */
+ static void OpenFolderWindow(LPITEMIDLIST pidl, BOOL explore, int show)
+ {
++    /* 98's Control Panel is one window of icons. */
++    LPITEMIDLIST icons = NULL;
++    if (IsControlPanelCategory(pidl) && SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_CONTROLS, &icons)))
++    {
++        OutputDebugStringW(L"browseui: showing the Control Panel icons for a category page\n");
++        ILFree(pidl);
++        pidl = icons;
++    }
+     PIE_THREAD_PARAM_BLOCK parameters = SHCreateIETHREADPARAM(0, 0, 0, 0);
+     if (!parameters)
+     {
+@@ -454,7 +483,7 @@ static BOOL IsWindows98Folder(LPCITEMIDLIST pidl)
+  */
+ extern "C" HRESULT WINAPI Win98TakeFolder(LPCITEMIDLIST pidl, BOOL explore)
+ {
+-    if (!hosted || !pidl || !IsWindows98Folder(pidl))
++    if (!hosted || !pidl || !(IsWindows98Folder(pidl) || IsControlPanelCategory(pidl)))
+         return S_FALSE;
+     LPITEMIDLIST copy = ILClone(pidl);
+     if (!copy)

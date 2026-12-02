@@ -1,0 +1,869 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="ReleaseDebug|Win32">
+      <Configuration>ReleaseDebug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="ReleaseDebug|x64">
+      <Configuration>ReleaseDebug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="ReleaseDLL|Win32">
+      <Configuration>ReleaseDLL</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="ReleaseDLL|x64">
+      <Configuration>ReleaseDLL</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>AtlProj</Keyword>
+    <ProjectGuid>{244f63ed-b552-44f6-89ce-5f9e741ceb70}</ProjectGuid>
+    <RootNamespace>Explorer</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>explorer</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>explorer</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|Win32'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>ExplorerEx</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|Win32'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>explorer</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>explorer</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>explorer</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>ExplorerEx</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">
+    <IncludePath>..\Inc\;..\Inc\WTL\;$(VC_IncludePath);$(WindowsSDK_IncludePath);.\;</IncludePath>
+    <OutDir>$(SolutionDir)build\bin\$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(MSBuildProjectName)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>explorer</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Label="Vcpkg">
+    <VcpkgEnabled>false</VcpkgEnabled>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>36864</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+      <AdditionalDependencies>$(CoreLibraryDependencies);%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>57344</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+      <AdditionalDependencies>$(CoreLibraryDependencies);%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>57344</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+      <AdditionalDependencies>$(CoreLibraryDependencies);%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>36864</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+      <AdditionalDependencies>$(CoreLibraryDependencies);%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>ntdll.lib;Cfgmgr32.lib;oleacc.lib;winmm.lib;wininet.lib;mpr.lib;Userenv.lib;shell32.lib;%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>36864</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;RELEASE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <AdditionalDependencies>ntdll.lib;Cfgmgr32.lib;oleacc.lib;winmm.lib;wininet.lib;mpr.lib;Userenv.lib;shell32.lib;ShLwApi.Lib;shell32.lib;shcore.lib;user32.lib;msi.lib;wtsapi32.lib;comctl32.lib;%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>57344</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>EXEX_DLL;NDEBUG;_CONSOLE;RELEASE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <AdditionalDependencies>ntdll.lib;Cfgmgr32.lib;oleacc.lib;winmm.lib;wininet.lib;mpr.lib;Userenv.lib;shell32.lib;ShLwApi.Lib;shcore.lib;user32.lib;msi.lib;wtsapi32.lib;comctl32.lib;%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>57344</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
+      <AdditionalIncludeDirectories>..\Inc;..\Inc\WTL;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>ModuleEntry</EntryPointSymbol>
+      <AdditionalDependencies>ntdll.lib;Cfgmgr32.lib;oleacc.lib;winmm.lib;wininet.lib;mpr.lib;Userenv.lib;shell32.lib;ShLwApi.Lib;shcore.lib;user32.lib;msi.lib;wtsapi32.lib;comctl32.lib;%(AdditionalDependencies);dwmapi.lib</AdditionalDependencies>
+      <FixedBaseAddress>false</FixedBaseAddress>
+      <StackCommitSize>36864</StackCommitSize>
+      <ManifestFile>WindowsShell.manifest</ManifestFile>
+      <DelayLoadDLLs>comctl32.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(OutDir)en-US" md "$(OutDir)en-US"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)en-US\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.en-US.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0411 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ja-JP.res" "localization\ja-JP\explorer.ja-JP.rc"
+if not exist "$(OutDir)ja-JP" md "$(OutDir)ja-JP"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ja-JP\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ja-JP.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ja-JP\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0419 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ru-RU.res" "localization\ru-RU\explorer.ru-RU.rc"
+if not exist "$(OutDir)ru-RU" md "$(OutDir)ru-RU"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ru-RU\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ru-RU.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ru-RU\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x040A /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.es-ES.res" "localization\es-ES\explorer.es-ES.rc"
+if not exist "$(OutDir)es-ES" md "$(OutDir)es-ES"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)es-ES\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.es-ES.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)es-ES\$(TargetFileName).mui" 
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0415 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.pl-PL.res" "localization\pl-PL\explorer.pl-PL.rc"
+if not exist "$(OutDir)pl-PL" md "$(OutDir)pl-PL"
+link /dll /MACHINE:X86 /noentry /out:"$(OutDir)pl-PL\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.pl-PL.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)pl-PL\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+
+rc /D "_UNICODE" /D "UNICODE" /D "WINNT" /l 0x0412 /q "muiconfig.xml" /g 0x0409 /nologo /fo "$(IntermediateOutputPath)temp.res" /fm"$(IntermediateOutputPath)explorer.ko-KR.res" "localization\ko-KR\explorer.ko-KR.rc"
+if not exist "$(OutDir)ko-KR" md "$(OutDir)ko-KR"
+link /dll /MACHINE:X64 /noentry /out:"$(OutDir)ko-KR\$(TargetFileName).mui" "$(IntermediateOutputPath)explorer.ko-KR.res"
+muirct -c "$(TargetPath)" -e "$(OutDir)ko-KR\$(TargetFileName).mui"
+del "$(IntermediateOutputPath)temp.res"
+</Command>
+    </PostBuildEvent>
+    <ResourceCompile>
+      <AdditionalOptions>/D "WINNT" /g 0x0409 /q "muiconfig.xml" /fm "$(IntermediateOutputPath)%(Filename).en-US.res" %(AdditionalOptions)</AdditionalOptions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <!-- Keep shared items explicit and unique for Visual Studio's VC project system. -->
+    <ClInclude Include="..\Inc\CoCreateInstanceHook.h" />
+    <ClInclude Include="..\Inc\COWSite.h" />
+    <ClInclude Include="..\Inc\CriticalSection.h" />
+    <ClInclude Include="..\Inc\CWndProc.h" />
+    <ClInclude Include="..\Inc\dbg.h" />
+    <ClInclude Include="..\Inc\debug.h" />
+    <ClInclude Include="..\Inc\DesktopP.h" />
+    <ClInclude Include="..\Inc\DPA.h" />
+    <ClInclude Include="..\Inc\IEGuidP.h" />
+    <ClInclude Include="..\Inc\NtPerf.h" />
+    <ClInclude Include="..\Inc\NtWmi.h" />
+    <ClInclude Include="..\Inc\Path.h" />
+    <ClInclude Include="..\Inc\Port32.h" />
+    <ClInclude Include="..\Inc\Shell32Util.h" />
+    <ClInclude Include="..\Inc\ShDGuid.h" />
+    <ClInclude Include="..\Inc\ShGuidP.h" />
+    <ClInclude Include="..\Inc\ShUndoc.h" />
+    <ClInclude Include="..\Inc\StartIds.h" />
+    <ClInclude Include="..\Inc\TrayP.h" />
+    <ClInclude Include="..\Inc\UEMApp.h" />
+    <ClInclude Include="..\Inc\UEMEvt.h" />
+    <ClInclude Include="..\Inc\w4warn.h" />
+    <ClInclude Include="..\Inc\Winter.h" />
+    <ClInclude Include="..\Inc\WinUserP.h" />
+    <ClInclude Include="..\Inc\wmiumkm.h" />
+    <ClInclude Include="immersive\ImmersiveDefs.h" />
+    <ClInclude Include="immersive\ImmersiveInit.h" />
+    <ClInclude Include="immersive\Touchpad.h" />
+    <ClInclude Include="PatternHelper.h" />
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="..\Inc\QSort.h" />
+    <ClInclude Include="..\Inc\RunTask.h" />
+    <ClInclude Include="..\Inc\SHFusion.h" />
+    <ClInclude Include="..\Inc\WTL\atlapp.h" />
+    <ClInclude Include="..\Inc\WTL\atlcrack.h" />
+    <ClInclude Include="..\Inc\WTL\atlctrls.h" />
+    <ClInclude Include="..\Inc\WTL\atlctrlw.h" />
+    <ClInclude Include="..\Inc\WTL\atlctrlx.h" />
+    <ClInclude Include="..\Inc\WTL\atlddx.h" />
+    <ClInclude Include="..\Inc\WTL\atldlgs.h" />
+    <ClInclude Include="..\Inc\WTL\atlfind.h" />
+    <ClInclude Include="..\Inc\WTL\atlframe.h" />
+    <ClInclude Include="..\Inc\WTL\atlgdi.h" />
+    <ClInclude Include="..\Inc\WTL\atlmisc.h" />
+    <ClInclude Include="..\Inc\WTL\atlprint.h" />
+    <ClInclude Include="..\Inc\WTL\atlres.h" />
+    <ClInclude Include="..\Inc\WTL\atlscrl.h" />
+    <ClInclude Include="..\Inc\WTL\atlsplit.h" />
+    <ClInclude Include="atlstuff.h" />
+    <ClInclude Include="BandSite.h" />
+    <ClInclude Include="cabinet.h" />
+    <ClInclude Include="CfgStart.h" />
+    <ClInclude Include="dlg.h" />
+    <ClInclude Include="Help.h" />
+    <ClInclude Include="MFUList.h" />
+    <ClInclude Include="Mixer.h" />
+    <ClInclude Include="rcids.h" />
+    <ClInclude Include="SSOMgr.h" />
+    <ClInclude Include="StartMnu.h" />
+    <ClInclude Include="TaskBand.h" />
+    <ClInclude Include="TaskBar.h" />
+    <ClInclude Include="Tray.h" />
+    <ClInclude Include="TrayClok.h" />
+    <ClInclude Include="TrayCmn.h" />
+    <ClInclude Include="TrayItem.h" />
+    <ClInclude Include="TrayIconLegacy.h" />
+    <ClInclude Include="TrayNot.h" />
+    <ClInclude Include="TrayReg.h" />
+    <ClInclude Include="Util.h" />
+    <ClInclude Include="..\Inc\WTL\atltheme.h" />
+    <ClInclude Include="..\Inc\WTL\atluser.h" />
+    <ClInclude Include="..\Inc\WTL\atlwinx.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Explorer.rcv" />
+    <None Include="TrayProp.rc" />
+    <None Include="..\Inc\InterfacesP.inc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="dlg.rc">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">true</ExcludedFromBuild>
+    </ResourceCompile>
+    <ResourceCompile Include="Explorer.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="resources\clasicsm.ico" />
+    <Image Include="resources\desktop.ico" />
+    <Image Include="resources\docs.ico" />
+    <Image Include="resources\folderop.ico" />
+    <Image Include="resources\inetmail.ico" />
+    <Image Include="resources\inetweb.ico" />
+    <Image Include="resources\logoffbuttons.bmp" />
+    <Image Include="resources\logoffbuttonshot.bmp" />
+    <Image Include="resources\mycomold.ico" />
+    <Image Include="resources\mycomp.ico" />
+    <Image Include="resources\vobase.bmp" />
+    <Image Include="resources\ntvomenu.bmp" />
+    <Image Include="resources\votray.bmp" />
+    <Image Include="resources\vowindow.bmp" />
+    <Image Include="resources\vonoclok.bmp" />
+    <Image Include="resources\old_error.ico" />
+    <Image Include="resources\old_info.ico" />
+    <Image Include="resources\old_printer.ico" />
+    <Image Include="resources\old_printerr.ico" />
+    <Image Include="resources\old_warning.ico" />
+    <Image Include="resources\overflow.ico" />
+    <Image Include="resources\smwmail.ico" />
+    <Image Include="resources\start.bmp" />
+    <Image Include="resources\start.ico" />
+    <Image Include="resources\start2k.ico" />
+    <Image Include="resources\start16.bmp" />
+    <Image Include="resources\start16mask.bmp" />
+    <Image Include="resources\startclassic.bmp" />
+    <Image Include="resources\stmupro.bmp" />
+    <Image Include="resources\traych.bmp" />
+    <Image Include="resources\traycho.bmp" />
+    <Image Include="resources\traycv.bmp" />
+    <Image Include="resources\traycvo.bmp" />
+    <Image Include="resources\treeup.ico" />
+    <Image Include="resources\underflow.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="BandSite.cpp" />
+    <ClCompile Include="ClassFac.cpp" />
+    <ClCompile Include="CfgStart.cpp" />
+    <ClCompile Include="..\Inc\CoCreateInstanceHook.cpp" />
+    <ClCompile Include="..\Inc\COWSite.cpp" />
+    <ClCompile Include="..\Inc\CWndProc.cpp" />
+    <ClCompile Include="..\Inc\debug.cpp" />
+    <ClCompile Include="..\Inc\DesktopP.cpp" />
+    <ClCompile Include="..\Inc\DllLoad.cpp" />
+    <ClCompile Include="..\Inc\IEGuidP.cpp" />
+    <ClCompile Include="..\Inc\Path.cpp" />
+    <ClCompile Include="..\Inc\RunTask.cpp" />
+    <ClCompile Include="..\Inc\Shell32Util.cpp" />
+    <ClCompile Include="..\Inc\ShUndoc.cpp" />
+    <ClCompile Include="..\Inc\UEMApp.cpp" />
+    <ClCompile Include="immersive\ImmersiveInit.cpp" />
+    <ClCompile Include="immersive\Touchpad.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="InitCab.cpp" />
+    <ClCompile Include="libx.cpp" />
+    <ClCompile Include="Mixer.cpp" />
+    <ClCompile Include="pch.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'">Create</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\Inc\SHFusion.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ReleaseDLL|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+
+    <ClCompile Include="SSOMgr.cpp" />
+    <ClCompile Include="StartMnu.cpp" />
+    <ClCompile Include="TaskBand.cpp" />
+    <ClCompile Include="TaskBandOrder.cpp" />
+    <ClCompile Include="TaskBandDrag.cpp" />
+    <ClCompile Include="TaskBar.cpp" />
+    <ClCompile Include="Tray.cpp" />
+    <ClCompile Include="TrayClok.cpp" />
+    <ClCompile Include="TrayCmn.cpp" />
+    <ClCompile Include="TrayItem.cpp" />
+    <ClCompile Include="TrayIconLegacy.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="TrayIconResource.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="TrayNot.cpp" />
+    <ClCompile Include="TrayProp.cpp" />
+    <ClCompile Include="TrayReg.cpp" />
+    <ClCompile Include="Util.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="WindowsShell.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Xml Include="muiconfig.xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Shell32\ExplorerEx.Shell32.vcxproj">
+      <Project>{1a881839-f61d-4777-ae38-2a5785234790}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>
