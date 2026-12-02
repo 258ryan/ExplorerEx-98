@@ -374,7 +374,12 @@ HRESULT CDesktop::QueryActiveShellView(IShellView** ppshv)
 
 HRESULT CDesktop::QueryService(REFGUID guidService, REFIID riid, void** ppv)
 {
-    if (IsEqualGUID(guidService, SID_SShellBrowser) || IsEqualGUID(guidService, SID_STopLevelBrowser))
+    // SID_SShellDesktop (shlguid.h) is how the view, and everyone else, tells
+    // the desktop's browser from a folder window's: answered, the view draws
+    // as the desktop (transparent icons and labels over the wallpaper) and
+    // offers the desktop's own menus.
+    if (IsEqualGUID(guidService, SID_SShellBrowser) || IsEqualGUID(guidService, SID_STopLevelBrowser) ||
+        IsEqualGUID(guidService, SID_SShellDesktop))
         return QueryInterface(riid, ppv);
     *ppv = NULL;
     return E_NOINTERFACE;
