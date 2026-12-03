@@ -222,6 +222,7 @@ private:
     HWND _hwndSearchEdit;
     HWND _hwndSearchGo;
     HFONT _hfontMarlett;            // the close button's cross
+    HFONT _hfontMenu;               // the menu bar's names, in the menu font as in Windows 98
 
     HWND _hwndMenuBar;              // the menus, as a toolbar band
     HMENU _hmenuBar;                // the menu it shows: the frame's, or the one merged with the view's
@@ -253,7 +254,7 @@ CFolderWindow::CFolderWindow() :
     _iHistory(0), _fExplore(FALSE), _pnstc(NULL), _hwndTree(NULL), _dwTreeCookie(0),
     _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE), _bar(BAR_NONE),
     _hwndBarTitle(NULL), _hwndBarClose(NULL), _hwndSearchLabel(NULL), _hwndSearchEdit(NULL), _hwndSearchGo(NULL),
-    _hfontMarlett(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL), _iMenuHot(-1), _iMenuNext(-1),
+    _hfontMarlett(NULL), _hfontMenu(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL), _iMenuHot(-1), _iMenuNext(-1),
     _fMenuNextByKey(FALSE), _hmenuSelected(NULL), _fSelectedOpens(FALSE), _hwndFocusBeforeMenu(NULL),
     _hhookMenu(NULL), _himlCold(NULL), _himlHot(NULL), _fTextLabels(TRUE), _iViewsImage(0),
     _hwndBrand(NULL), _hbmBrand(NULL), _cxBrand(0), _cBrandFrames(0), _iBrandFrame(0), _cBrandTicks(0)
@@ -397,6 +398,17 @@ static void ClassicLook(HWND hwnd)
         s_pfn(hwnd, L"", L"");
 }
 
+// Windows 98's sunken edge round the folder view and the Folders pane,
+// drawn the classic way.
+static void ClientEdge(HWND hwnd)
+{
+    if (!hwnd)
+        return;
+    ClassicLook(hwnd);
+    SetWindowLongPtr(hwnd, GWL_EXSTYLE, GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_CLIENTEDGE);
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
 // *** the bars ***
 
 void CFolderWindow::_CreateBars()
@@ -491,6 +503,15 @@ void CFolderWindow::_CreateMenuBar()
     SendMessage(_hwndMenuBar, TB_SETIMAGELIST, 0, 0);
     SendMessage(_hwndMenuBar, TB_SETBITMAPSIZE, 0, MAKELONG(0, 0));
     SendMessage(_hwndMenuBar, TB_SETDRAWTEXTFLAGS, DT_HIDEPREFIX, 0);
+    // Windows 98's menu bar: the names in the menu font, each about 10 pixels
+    // clear of its neighbours on either side (measured on 98's own)
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+        _hfontMenu = CreateFontIndirectW(&ncm.lfMenuFont);
+    if (_hfontMenu)
+        SendMessage(_hwndMenuBar, WM_SETFONT, (WPARAM)_hfontMenu, FALSE);
+    DWORD padding = (DWORD)SendMessage(_hwndMenuBar, TB_GETPADDING, 0, 0);
+    SendMessage(_hwndMenuBar, TB_SETPADDING, 0, MAKELPARAM(LOWORD(padding) + 7, HIWORD(padding)));
 
     REBARBANDINFOW band = { sizeof(band) };
     band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_ID;
@@ -1297,6 +1318,8 @@ HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
         pfv2->Release();
     }
 
+    ClientEdge(hwndView);
+
     IShellView* psvOld = _psv;
     _psv = psv;
     _hwndView = hwndView;
@@ -1866,6 +1889,7 @@ void CFolderWindow::_CreateTree(EXPLORERBAR bar)
         SUCCEEDED(_pnstc->QueryInterface(IID_PPV_ARGS(&pow))) &&
         SUCCEEDED(pow->GetWindow(&_hwndTree)))
     {
+        ClientEdge(_hwndTree);
         ShowWindow(_hwndTree, SW_SHOW);
     }
     else
@@ -2274,6 +2298,9 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         if (_hfontMarlett)
             DeleteObject(_hfontMarlett);
         _hfontMarlett = NULL;
+        if (_hfontMenu)
+            DeleteObject(_hfontMenu);
+        _hfontMenu = NULL;
         if (_psv)
         {
             _psv->UIActivate(SVUIA_DEACTIVATE);
