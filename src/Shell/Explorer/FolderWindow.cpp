@@ -4,6 +4,7 @@
 #include "FolderOpen.h"
 #include <shldisp.h>     // IAutoComplete2
 #include <winnetwk.h>    // Map and Disconnect Network Drive
+#include <mmsystem.h>    // the navigation sound
 #pragma comment(lib, "mpr.lib")
 
 // ExplorerEx's folder window. The frame is the shell browser (IShellBrowser)
@@ -1227,6 +1228,17 @@ void CFolderWindow::_ShowBand(UINT band, BOOL fShow)
 
 // *** going places ***
 
+// Windows' "Start Navigation" sound (Control Panel > Sound: Windows Explorer),
+// from where Windows keeps it; nothing when the user has none set.
+static void PlayNavigationSound()
+{
+    WCHAR szFile[MAX_PATH];
+    DWORD cb = sizeof(szFile);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"AppEvents\\Schemes\\Apps\\Explorer\\Navigating\\.Current", NULL,
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, szFile, &cb) == ERROR_SUCCESS && szFile[0])
+        PlaySoundW(szFile, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+}
+
 HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
 {
     IShellFolder* psfDesktop;
@@ -1316,6 +1328,7 @@ HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
     _UpdateFrame();
     _SyncTree();
     _AnimateBrand(TRUE);
+    PlayNavigationSound();
     return S_OK;
 }
 
