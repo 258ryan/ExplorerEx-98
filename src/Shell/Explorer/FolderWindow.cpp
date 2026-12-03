@@ -1265,8 +1265,9 @@ HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
     if (FAILED(hr))
         return hr;
 
-    // the new folder keeps the view the last one had
-    FOLDERSETTINGS fs = { FVM_ICON, 0 };
+    // the new folder keeps the view the last one had; column headings only in
+    // Details, as in Windows 98 (Windows' own flag for it)
+    FOLDERSETTINGS fs = { FVM_ICON, FWF_NOHEADERINALLVIEWS };
     if (_psv)
     {
         IFolderView* pfv;
@@ -1286,6 +1287,14 @@ HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
     {
         psv->Release();
         return hr;
+    }
+
+    // the view may take its folder's saved flags over ours: the headings rule again
+    IFolderView2* pfv2;
+    if (SUCCEEDED(psv->QueryInterface(IID_PPV_ARGS(&pfv2))))
+    {
+        pfv2->SetCurrentFolderFlags(FWF_NOHEADERINALLVIEWS, FWF_NOHEADERINALLVIEWS);
+        pfv2->Release();
     }
 
     IShellView* psvOld = _psv;
