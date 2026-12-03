@@ -67,8 +67,6 @@
 #define IDM_FW_BAR_CLOSE    0xA507
 #define IDM_FW_SEARCH_NOW   0xA508
 #define IDM_FW_VIEWS        0xA509
-#define IDM_MENUBAR_FIRST   0xA540      // one per menu on the menu bar
-#define IDM_MENUBAR_LAST    0xA55F
 #define IDM_FAV_FIRST       0xA600      // the Favorites menu's favorites
 #define IDM_FAV_LAST        0xA6FF
 #define TIMER_BRAND         1
@@ -180,12 +178,7 @@ private:
     void _CreateBrand();
     void _CreateStandardButtons();
     void _SetMenuBar(HMENU hmenu);
-    void _TrackMenuBar(int iMenu, BOOL fByKey);
-    void _EnterMenuMode();
-    void _ExitMenuMode();
-    BOOL _InMenuMode() { return _hwndFocusBeforeMenu != NULL; }
-    static LRESULT CALLBACK s_MenuFilter(int code, WPARAM wParam, LPARAM lParam);
-    BOOL _OnMenuFilter(MSG* pmsg);
+    void _SizeMenuBand();
     void _HistoryMenu(int delta, const RECT& rcButton);
     void _ViewsMenu(const RECT& rcButton);
     void _NextView();
@@ -222,17 +215,14 @@ private:
     HWND _hwndSearchEdit;
     HWND _hwndSearchGo;
     HFONT _hfontMarlett;            // the close button's cross
-    HFONT _hfontMenu;               // the menu bar's names, in the menu font as in Windows 98
 
-    HWND _hwndMenuBar;              // the menus, as a toolbar band
+    // The menu bar: Windows' own menu band (CLSID_MenuBand), as in Windows' own
+    // folder windows and Windows 98's, a band of the rebar.
+    IShellMenu* _psmBar;
+    IMenuBand* _pmbBar;
+    IDeskBand* _pdbBar;
+    HWND _hwndMenuBar;              // its window
     HMENU _hmenuBar;                // the menu it shows: the frame's, or the one merged with the view's
-    int _iMenuHot;                  // the menu open, while one is
-    int _iMenuNext;                 // the menu to open next, when the user moved to another
-    BOOL _fMenuNextByKey;
-    HMENU _hmenuSelected;           // the menu holding the item selected, while a menu is open
-    BOOL _fSelectedOpens;           // that item opens a submenu
-    HWND _hwndFocusBeforeMenu;      // in menu mode (Alt, F10): where the focus goes back to
-    HHOOK _hhookMenu;
 
     HIMAGELIST _himlCold;           // Standard Buttons pictures
     HIMAGELIST _himlHot;
@@ -254,9 +244,8 @@ CFolderWindow::CFolderWindow() :
     _iHistory(0), _fExplore(FALSE), _pnstc(NULL), _hwndTree(NULL), _dwTreeCookie(0),
     _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE), _bar(BAR_NONE),
     _hwndBarTitle(NULL), _hwndBarClose(NULL), _hwndSearchLabel(NULL), _hwndSearchEdit(NULL), _hwndSearchGo(NULL),
-    _hfontMarlett(NULL), _hfontMenu(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL), _iMenuHot(-1), _iMenuNext(-1),
-    _fMenuNextByKey(FALSE), _hmenuSelected(NULL), _fSelectedOpens(FALSE), _hwndFocusBeforeMenu(NULL),
-    _hhookMenu(NULL), _himlCold(NULL), _himlHot(NULL), _fTextLabels(TRUE), _iViewsImage(0),
+    _hfontMarlett(NULL), _psmBar(NULL), _pmbBar(NULL), _pdbBar(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL),
+    _himlCold(NULL), _himlHot(NULL), _fTextLabels(TRUE), _iViewsImage(0),
     _hwndBrand(NULL), _hbmBrand(NULL), _cxBrand(0), _cBrandFrames(0), _iBrandFrame(0), _cBrandTicks(0)
 {
 }
@@ -488,64 +477,117 @@ void CFolderWindow::_SizeBand(UINT band, HWND hwndChild)
     SendMessage(_hwndRebar, RB_SETBANDINFOW, index, (LPARAM)&rbbi);
 }
 
-// The menu bar: the menus' names as buttons of a toolbar. Pressing one drops its
-// menu; while one is open, moving to another, or Left and Right, opens that one.
+// The menu band's site: its window is the rebar's; anything else it asks the
+// frame.
+class CMenuBandSite : public IOleWindow, public IInputObjectSite, public IServiceProvider
+{
+public:
+    CMenuBandSite(HWND hwndParent, IUnknown* punkFrame) : _cRef(1), _hwndParent(hwndParent), _punkFrame(punkFrame)
+    {
+        _punkFrame->AddRef();
+    }
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv)
+    {
+        static const QITAB qit[] =
+        {
+            QITABENT(CMenuBandSite, IOleWindow),
+            QITABENT(CMenuBandSite, IInputObjectSite),
+            QITABENT(CMenuBandSite, IServiceProvider),
+            { 0 },
+        };
+        return QISearch(this, qit, riid, ppv);
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&_cRef); }
+    STDMETHODIMP_(ULONG) Release()
+    {
+        LONG cRef = InterlockedDecrement(&_cRef);
+        if (!cRef)
+        {
+            _punkFrame->Release();
+            delete this;
+        }
+        return cRef;
+    }
+    STDMETHODIMP GetWindow(HWND* phwnd) { *phwnd = _hwndParent; return S_OK; }
+    STDMETHODIMP ContextSensitiveHelp(BOOL) { return E_NOTIMPL; }
+    STDMETHODIMP OnFocusChangeIS(IUnknown*, BOOL) { return S_OK; }
+    STDMETHODIMP QueryService(REFGUID guidService, REFIID riid, void** ppv)
+    {
+        return IUnknown_QueryService(_punkFrame, guidService, riid, ppv);
+    }
+private:
+    LONG _cRef;
+    HWND _hwndParent;
+    IUnknown* _punkFrame;
+};
+
 void CFolderWindow::_CreateMenuBar()
 {
-    _hwndMenuBar = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
-        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TRANSPARENT |
-        CCS_NODIVIDER | CCS_NORESIZE | CCS_NOPARENTALIGN,
-        0, 0, 0, 0, _hwndRebar, (HMENU)(UINT_PTR)IDC_MENUBAR, hinstCabinet, NULL);
-    if (!_hwndMenuBar)
+    if (FAILED(CoCreateInstance(CLSID_MenuBand, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&_psmBar))))
         return;
+    HRESULT hr = _psmBar->Initialize(NULL, (UINT)-1, ANCESTORDEFAULT, SMINIT_HORIZONTAL | SMINIT_TOPLEVEL);
+    if (SUCCEEDED(hr))
+        hr = _psmBar->SetMenu(_hmenuFrame, _hwnd, SMSET_DONTOWN);
+    if (SUCCEEDED(hr))
+    {
+        CMenuBandSite* psite = new CMenuBandSite(_hwndRebar, static_cast<IShellBrowser*>(this));
+        hr = IUnknown_SetSite(_psmBar, static_cast<IOleWindow*>(psite));
+        psite->Release();
+    }
+    if (SUCCEEDED(hr))
+        hr = _psmBar->QueryInterface(IID_PPV_ARGS(&_pdbBar));
+    if (SUCCEEDED(hr))
+        hr = _pdbBar->GetWindow(&_hwndMenuBar);
+    if (FAILED(hr) || !_hwndMenuBar)
+    {
+        if (_pdbBar)
+            _pdbBar->Release();
+        _pdbBar = NULL;
+        IUnknown_SetSite(_psmBar, NULL);
+        _psmBar->Release();
+        _psmBar = NULL;
+        _hwndMenuBar = NULL;
+        return;
+    }
+    _psmBar->QueryInterface(IID_PPV_ARGS(&_pmbBar));
     ClassicLook(_hwndMenuBar);
-    SendMessage(_hwndMenuBar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
-    SendMessage(_hwndMenuBar, TB_SETIMAGELIST, 0, 0);
-    SendMessage(_hwndMenuBar, TB_SETBITMAPSIZE, 0, MAKELONG(0, 0));
-    SendMessage(_hwndMenuBar, TB_SETDRAWTEXTFLAGS, DT_HIDEPREFIX, 0);
-    // Windows 98's menu bar: the names in the menu font, each about 10 pixels
-    // clear of its neighbours on either side (measured on 98's own)
-    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
-        _hfontMenu = CreateFontIndirectW(&ncm.lfMenuFont);
-    if (_hfontMenu)
-        SendMessage(_hwndMenuBar, WM_SETFONT, (WPARAM)_hfontMenu, FALSE);
-    DWORD padding = (DWORD)SendMessage(_hwndMenuBar, TB_GETPADDING, 0, 0);
-    SendMessage(_hwndMenuBar, TB_SETPADDING, 0, MAKELPARAM(LOWORD(padding) + 7, HIWORD(padding)));
+    _hmenuBar = _hmenuFrame;
 
     REBARBANDINFOW band = { sizeof(band) };
-    band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_ID;
+    band.fMask = RBBIM_CHILD | RBBIM_STYLE | RBBIM_ID;
     band.fStyle = RBBS_GRIPPERALWAYS;
     band.hwndChild = _hwndMenuBar;
     band.wID = BAND_MENU;
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
-    _SetMenuBar(_hmenuFrame);
+    _pdbBar->ShowDW(TRUE);
+    _SizeMenuBand();
+}
+
+// The menu band's sizes, as it gives them.
+void CFolderWindow::_SizeMenuBand()
+{
+    int index = (_pdbBar && _hwndRebar) ? (int)SendMessage(_hwndRebar, RB_IDTOINDEX, BAND_MENU, 0) : -1;
+    if (index < 0)
+        return;
+    DESKBANDINFO dbi = {};
+    dbi.dwMask = DBIM_MINSIZE | DBIM_ACTUAL;
+    if (FAILED(_pdbBar->GetBandInfo(BAND_MENU, DBIF_VIEWMODE_NORMAL, &dbi)))
+        return;
+    REBARBANDINFOW rbbi = { sizeof(rbbi) };
+    rbbi.fMask = RBBIM_CHILDSIZE | RBBIM_IDEALSIZE;
+    rbbi.cxMinChild = dbi.ptMinSize.x;
+    rbbi.cyMinChild = dbi.ptMinSize.y > 0 ? dbi.ptMinSize.y : dbi.ptActual.y;
+    rbbi.cxIdeal = dbi.ptActual.x;
+    SendMessage(_hwndRebar, RB_SETBANDINFOW, index, (LPARAM)&rbbi);
 }
 
 void CFolderWindow::_SetMenuBar(HMENU hmenu)
 {
     _hmenuBar = hmenu;
-    if (!_hwndMenuBar)
+    if (!_psmBar)
         return;
-    SendMessage(_hwndMenuBar, WM_SETREDRAW, FALSE, 0);
-    while (SendMessage(_hwndMenuBar, TB_DELETEBUTTON, 0, 0))
-        ;
-    int count = hmenu ? GetMenuItemCount(hmenu) : 0;
-    for (int i = 0; i < count && IDM_MENUBAR_FIRST + i <= IDM_MENUBAR_LAST; i++)
-    {
-        WCHAR szText[64] = L"";
-        MENUITEMINFOW mii = { sizeof(mii) };
-        mii.fMask = MIIM_STRING;
-        mii.dwTypeData = szText;
-        mii.cch = ARRAYSIZE(szText);
-        GetMenuItemInfoW(hmenu, i, TRUE, &mii);
-        TBBUTTON button = { I_IMAGENONE, IDM_MENUBAR_FIRST + i, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_AUTOSIZE,
-            {0}, 0, (INT_PTR)szText };
-        SendMessage(_hwndMenuBar, TB_ADDBUTTONSW, 1, (LPARAM)&button);
-    }
-    SendMessage(_hwndMenuBar, WM_SETREDRAW, TRUE, 0);
-    _SizeBand(BAND_MENU, _hwndMenuBar);
-    InvalidateRect(_hwndMenuBar, NULL, TRUE);
+    _psmBar->SetMenu(hmenu, _hwnd, SMSET_DONTOWN);
+    _SizeMenuBand();
 }
 
 // The Windows logo at the right end of the menu bar's row, from Windows 98's
@@ -619,6 +661,13 @@ void CFolderWindow::_LoadBrand(int cx)
 LRESULT CALLBACK CFolderWindow::s_BrandProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     CFolderWindow* pfw = reinterpret_cast<CFolderWindow*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+    // the logo the band's height takes, as in Windows 98: 38 pixels high or more
+    // the large one, 26 the middle one, else the small one
+    if (uMsg == WM_SIZE && pfw)
+    {
+        int cy = HIWORD(lParam);
+        pfw->_LoadBrand(cy >= 38 ? 38 : cy >= 26 ? 26 : 22);
+    }
     if (uMsg == WM_PAINT && pfw && pfw->_hbmBrand)
     {
         PAINTSTRUCT ps;
@@ -841,130 +890,6 @@ void CFolderWindow::_NextView()
     pfv->Release();
 }
 
-// *** the menu bar's menus ***
-
-static thread_local CFolderWindow* t_pfwTracking;   // each folder window has a thread of its own
-
-void CFolderWindow::_TrackMenuBar(int iMenu, BOOL fByKey)
-{
-    while (iMenu >= 0 && _hmenuBar)
-    {
-        HMENU hmenuPopup = GetSubMenu(_hmenuBar, iMenu);
-        UINT idButton = IDM_MENUBAR_FIRST + iMenu;
-        if (!hmenuPopup)
-            break;
-        RECT rc;
-        if (!SendMessage(_hwndMenuBar, TB_GETRECT, idButton, (LPARAM)&rc))
-            break;
-        MapWindowPoints(_hwndMenuBar, NULL, reinterpret_cast<POINT*>(&rc), 2);
-
-        _iMenuHot = iMenu;
-        _iMenuNext = -1;
-        _hmenuSelected = NULL;
-        _fSelectedOpens = FALSE;
-        SendMessage(_hwndMenuBar, TB_SETHOTITEM, (WPARAM)-1, 0);
-        SendMessage(_hwndMenuBar, TB_PRESSBUTTON, idButton, TRUE);
-        t_pfwTracking = this;
-        _hhookMenu = SetWindowsHookExW(WH_MSGFILTER, s_MenuFilter, NULL, GetCurrentThreadId());
-        if (fByKey)
-            PostMessage(_hwnd, WM_KEYDOWN, VK_DOWN, 0);    // with the first item selected
-        TPMPARAMS tpm = { sizeof(tpm), rc };
-        TrackPopupMenuEx(hmenuPopup, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL, rc.left, rc.bottom, _hwnd, &tpm);
-        if (_hhookMenu)
-            UnhookWindowsHookEx(_hhookMenu);
-        _hhookMenu = NULL;
-        t_pfwTracking = NULL;
-        if (_hwndMenuBar)
-            SendMessage(_hwndMenuBar, TB_PRESSBUTTON, idButton, FALSE);
-        _iMenuHot = -1;
-
-        iMenu = _iMenuNext;
-        fByKey = _fMenuNextByKey;
-    }
-    if (_InMenuMode())
-        _ExitMenuMode();
-}
-
-LRESULT CALLBACK CFolderWindow::s_MenuFilter(int code, WPARAM wParam, LPARAM lParam)
-{
-    CFolderWindow* pfw = t_pfwTracking;
-    if (code == MSGF_MENU && pfw && pfw->_OnMenuFilter(reinterpret_cast<MSG*>(lParam)))
-        return TRUE;
-    return CallNextHookEx(pfw ? pfw->_hhookMenu : NULL, code, wParam, lParam);
-}
-
-// While a menu is open: the mouse on another menu's name, or Left/Right past
-// the menu's edge, closes it and opens that one.
-BOOL CFolderWindow::_OnMenuFilter(MSG* pmsg)
-{
-    int count = _hmenuBar ? GetMenuItemCount(_hmenuBar) : 0;
-    if (count <= 0)
-        return FALSE;
-    switch (pmsg->message)
-    {
-    case WM_MOUSEMOVE:
-    {
-        POINT pt = pmsg->pt;
-        ScreenToClient(_hwndMenuBar, &pt);
-        RECT rcBar;
-        GetClientRect(_hwndMenuBar, &rcBar);
-        if (!PtInRect(&rcBar, pt))
-            break;
-        int index = (int)SendMessage(_hwndMenuBar, TB_HITTEST, 0, (LPARAM)&pt);
-        if (index >= 0 && index < count && index != _iMenuHot)
-        {
-            _iMenuNext = index;
-            _fMenuNextByKey = FALSE;
-            EndMenu();
-            return TRUE;
-        }
-        break;
-    }
-    case WM_KEYDOWN:
-        if (pmsg->wParam == VK_LEFT && (_hmenuSelected == NULL || _hmenuSelected == GetSubMenu(_hmenuBar, _iMenuHot)))
-        {
-            _iMenuNext = (_iMenuHot + count - 1) % count;
-            _fMenuNextByKey = TRUE;
-            EndMenu();
-            return TRUE;
-        }
-        if (pmsg->wParam == VK_RIGHT && !_fSelectedOpens)
-        {
-            _iMenuNext = (_iMenuHot + 1) % count;
-            _fMenuNextByKey = TRUE;
-            EndMenu();
-            return TRUE;
-        }
-        break;
-    }
-    return FALSE;
-}
-
-// Alt or F10: the menu bar takes the keyboard, its first menu lit.
-void CFolderWindow::_EnterMenuMode()
-{
-    if (!_hwndMenuBar || _InMenuMode())
-        return;
-    _hwndFocusBeforeMenu = GetFocus();
-    if (!_hwndFocusBeforeMenu)
-        _hwndFocusBeforeMenu = _hwnd;
-    SendMessage(_hwndMenuBar, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEACCEL), 0);
-    SetFocus(_hwndMenuBar);
-    SendMessage(_hwndMenuBar, TB_SETHOTITEM, 0, 0);
-}
-
-void CFolderWindow::_ExitMenuMode()
-{
-    HWND hwndFocus = _hwndFocusBeforeMenu;
-    _hwndFocusBeforeMenu = NULL;
-    if (_hwndMenuBar)
-    {
-        SendMessage(_hwndMenuBar, TB_SETHOTITEM, (WPARAM)-1, 0);
-        SendMessage(_hwndMenuBar, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEACCEL), 0);
-    }
-    if (hwndFocus && IsWindow(hwndFocus))
-        SetFocus(hwndFocus);
-}
 
 // Windows 98's own menus, from the user's BROWSELC.DLL, read as data.
 static HMODULE Win98Browselc()
@@ -1636,39 +1561,28 @@ BOOL CFolderWindow::_FocusInAddress()
 // Windows 98; then the view's own keys, unless typing in the address bar.
 BOOL CFolderWindow::PreTranslate(MSG* pmsg)
 {
-    // menu mode: the menu bar has the keyboard
-    if (_InMenuMode() && pmsg->hwnd == _hwndMenuBar)
+    // while a menu of the menu band is open, it has the keyboard
+    if (_pmbBar && _pmbBar->IsMenuMessage(pmsg) == S_OK)
     {
-        if (pmsg->message == WM_KEYDOWN)
-        {
-            int hot = (int)SendMessage(_hwndMenuBar, TB_GETHOTITEM, 0, 0);
-            switch (pmsg->wParam)
-            {
-            case VK_ESCAPE:
-                _ExitMenuMode();
-                return TRUE;
-            case VK_DOWN:
-            case VK_UP:
-            case VK_RETURN:
-            case VK_SPACE:
-                _TrackMenuBar(hot >= 0 ? hot : 0, TRUE);
-                return TRUE;
-            }
-            return FALSE;   // Left and Right move along the menu bar
-        }
-        if (pmsg->message == WM_CHAR)
-        {
-            UINT id;
-            if (SendMessage(_hwndMenuBar, TB_MAPACCELERATORW, pmsg->wParam, (LPARAM)&id))
-                _TrackMenuBar(id - IDM_MENUBAR_FIRST, TRUE);
-            else
-                MessageBeep(0);
+        LRESULT lres;
+        if (_pmbBar->TranslateMenuMessage(pmsg, &lres) == S_OK)
             return TRUE;
+    }
+    // Alt+letter, Alt and F10: the menu band's, as in Windows' own folder windows
+    if (_pdbBar && (pmsg->message == WM_SYSCHAR || (pmsg->message == WM_SYSKEYUP && pmsg->wParam == VK_MENU) ||
+        (pmsg->message == WM_SYSKEYDOWN && pmsg->wParam == VK_F10)))
+    {
+        IInputObject* pio;
+        if (SUCCEEDED(_pdbBar->QueryInterface(IID_PPV_ARGS(&pio))))
+        {
+            HRESULT hr = pio->TranslateAcceleratorIO(pmsg);
+            if (hr != S_OK && pmsg->message != WM_SYSCHAR)
+                hr = pio->UIActivateIO(TRUE, pmsg);
+            pio->Release();
+            if (hr == S_OK)
+                return TRUE;
         }
     }
-    if (_InMenuMode() && (pmsg->message == WM_LBUTTONDOWN || pmsg->message == WM_RBUTTONDOWN) &&
-        pmsg->hwnd != _hwndMenuBar)
-        _ExitMenuMode();
 
     if (pmsg->message == WM_KEYDOWN && pmsg->wParam == 'E' && GetKeyState(VK_CONTROL) < 0)
     {
@@ -2082,13 +1996,6 @@ void CFolderWindow::_OnCommand(UINT id, WPARAM wParam, LPARAM lParam)
         return;
     }
 
-    // a menu's name on the menu bar, chosen from the keyboard
-    if (id >= IDM_MENUBAR_FIRST && id <= IDM_MENUBAR_LAST)
-    {
-        _TrackMenuBar(id - IDM_MENUBAR_FIRST, TRUE);
-        return;
-    }
-
     // the view's own commands, from its merged menus
     if (id <= FCIDM_SHVIEWLAST && _hwndView)
         SendMessage(_hwndView, WM_COMMAND, wParam, lParam);
@@ -2199,19 +2106,6 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
             _Layout();
             return 0;
         }
-        // a menu's name pressed: its menu drops at once, as from a menu bar
-        if (pnm->hwndFrom == _hwndMenuBar && pnm->code == NM_LDOWN)
-        {
-            NMMOUSE* pmouse = reinterpret_cast<NMMOUSE*>(lParam);
-            if (pmouse->dwItemSpec >= IDM_MENUBAR_FIRST && pmouse->dwItemSpec <= IDM_MENUBAR_LAST)
-            {
-                if (_InMenuMode())
-                    _ExitMenuMode();
-                _TrackMenuBar((int)(pmouse->dwItemSpec - IDM_MENUBAR_FIRST), FALSE);
-                return TRUE;
-            }
-            break;
-        }
         // Back's and Forward's lists, Views' list
         if (pnm->hwndFrom == _hwndToolbar && pnm->code == TBN_DROPDOWN)
         {
@@ -2229,33 +2123,6 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         break;
     }
 
-    // Alt, F10 and Alt+letter: the menu bar, which is a band, not the window's menu
-    case WM_SYSCOMMAND:
-        if ((wParam & 0xFFF0) == SC_KEYMENU && _hwndMenuBar)
-        {
-            if (lParam == 0)
-            {
-                _InMenuMode() ? _ExitMenuMode() : _EnterMenuMode();
-                return 0;
-            }
-            if (lParam != ' ')
-            {
-                UINT id;
-                if (SendMessage(_hwndMenuBar, TB_MAPACCELERATORW, (WPARAM)lParam, (LPARAM)&id))
-                {
-                    if (!_InMenuMode())
-                        _EnterMenuMode();
-                    _TrackMenuBar(id - IDM_MENUBAR_FIRST, TRUE);
-                }
-                else
-                {
-                    MessageBeep(0);
-                }
-                return 0;
-            }
-        }
-        break;
-
     case WM_TIMER:
         if (wParam == TIMER_BRAND)
         {
@@ -2265,9 +2132,6 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_MENUSELECT:
-        // which menu's item is lit, for Left and Right on the menu bar
-        _hmenuSelected = reinterpret_cast<HMENU>(lParam);
-        _fSelectedOpens = (HIWORD(wParam) & MF_POPUP) != 0;
         if (_hwndView)
             return SendMessage(_hwndView, uMsg, wParam, lParam);
         break;
@@ -2298,9 +2162,22 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         if (_hfontMarlett)
             DeleteObject(_hfontMarlett);
         _hfontMarlett = NULL;
-        if (_hfontMenu)
-            DeleteObject(_hfontMenu);
-        _hfontMenu = NULL;
+        if (_pdbBar)
+        {
+            _pdbBar->CloseDW(0);
+            _pdbBar->Release();
+            _pdbBar = NULL;
+        }
+        if (_pmbBar)
+            _pmbBar->Release();
+        _pmbBar = NULL;
+        if (_psmBar)
+        {
+            IUnknown_SetSite(_psmBar, NULL);
+            _psmBar->Release();
+            _psmBar = NULL;
+        }
+        _hwndMenuBar = NULL;
         if (_psv)
         {
             _psv->UIActivate(SVUIA_DEACTIVATE);
