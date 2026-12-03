@@ -562,6 +562,9 @@ void CFolderWindow::_CreateMenuBar()
     band.hwndChild = _hwndMenuBar;
     band.wID = BAND_MENU;
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
+    // A menu bar in a band site, not a menu within a menu: Windows' own frame says
+    // so as it adds its menu band, and only then does a click open the menus.
+    IUnknown_Exec(_psmBar, &CLSID_MenuBand, MBANDCID_NOTAREALSITE, TRUE, NULL, NULL);
     _pdbBar->ShowDW(TRUE);
     _SizeMenuBand();
 }
