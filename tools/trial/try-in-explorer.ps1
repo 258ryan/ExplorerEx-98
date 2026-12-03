@@ -78,6 +78,27 @@ public static class Windows98Probe {
         SetForegroundWindow(w); System.Threading.Thread.Sleep(300);
         Click(r.left + x, r.top + y);
         return String.Format("clicked {0},{1}", r.left + x, r.top + y); }
+    // Clicks the first name on a folder window's menu bar: the highest toolbar in
+    // its rebar. Says whether a menu opened.
+    public static string ClickMenuBar(string windowClass) {
+        IntPtr w = FindWindow(windowClass, null);
+        if (w == IntPtr.Zero) return "no " + windowClass + " window";
+        IntPtr bar = IntPtr.Zero; Rect best = new Rect(); best.top = int.MaxValue;
+        EnumChildWindows(w, (c, d) => {
+            StringBuilder name = new StringBuilder(64); GetClassName(c, name, 64); Rect r;
+            StringBuilder parent = new StringBuilder(64); GetClassName(GetParent(c), parent, 64);
+            if (name.ToString() == "ToolbarWindow32" && parent.ToString() == "ReBarWindow32" &&
+                IsWindowVisible(c) && GetWindowRect(c, out r) && r.top < best.top) { best = r; bar = c; }
+            return true; }, IntPtr.Zero);
+        if (bar == IntPtr.Zero) return "no menu bar";
+        SetForegroundWindow(w); System.Threading.Thread.Sleep(300);
+        int x = best.left + 14, y = (best.top + best.bottom) / 2;
+        Click(x, y); System.Threading.Thread.Sleep(1500);
+        IntPtr menu = FindWindow("#32768", null); Rect m;
+        string opened = (menu != IntPtr.Zero && IsWindowVisible(menu) && GetWindowRect(menu, out m))
+            ? String.Format("a menu opened at {0},{1}-{2},{3}", m.left, m.top, m.right, m.bottom) : "no menu opened";
+        return String.Format("menu bar {0:X} {1},{2}-{3},{4}: clicked {5},{6}: {7}",
+            bar.ToInt64(), best.left, best.top, best.right, best.bottom, x, y, opened); }
     // Clicks the last item of the menu that is open.
     public static string ClickLastMenuItem() {
         IntPtr menu = FindWindow("#32768", null); Rect r;
@@ -803,6 +824,13 @@ State 'maximized'
 [Windows98Probe]::Command('CabinetWClass', 0x7013)
 Start-Sleep 5
 State 'properties'
+"===== the menu bar's first name clicked, with the mouse"
+"  $([Windows98Probe]::ClickMenuBar('CabinetWClass'))"
+Shot 'menubar-click'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
 "===== Folder Options from the folder window's menu"
 [Windows98Probe]::Command('CabinetWClass', 0xA123)
 Start-Sleep 6

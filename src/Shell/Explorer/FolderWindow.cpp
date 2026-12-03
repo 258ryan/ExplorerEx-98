@@ -479,6 +479,18 @@ void CFolderWindow::_SizeBand(UINT band, HWND hwndChild)
     SendMessage(_hwndRebar, RB_SETBANDINFOW, index, (LPARAM)&rbbi);
 }
 
+// Lines for the debug output, which the trial run collects.
+static void DbgTrace(PCWSTR pszFormat, ...)
+{
+    WCHAR sz[512];
+    va_list args;
+    va_start(args, pszFormat);
+    StringCchVPrintfW(sz, ARRAYSIZE(sz), pszFormat, args);
+    va_end(args);
+    StringCchCatW(sz, ARRAYSIZE(sz), L"\n");
+    OutputDebugStringW(sz);
+}
+
 // The menu band's site: its window is the rebar's; anything else it asks the
 // frame.
 class CMenuBandSite : public IOleWindow, public IInputObjectSite, public IServiceProvider
@@ -540,6 +552,8 @@ void CFolderWindow::_CreateMenuBar()
         hr = _psmBar->QueryInterface(IID_PPV_ARGS(&_pdbBar));
     if (SUCCEEDED(hr))
         hr = _pdbBar->GetWindow(&_hwndMenuBar);
+    DbgTrace(L"menu band: created %08X window %p parent %p rebar %p", hr, _hwndMenuBar,
+        _hwndMenuBar ? GetParent(_hwndMenuBar) : NULL, _hwndRebar);
     if (FAILED(hr) || !_hwndMenuBar)
     {
         if (_pdbBar)
@@ -564,7 +578,8 @@ void CFolderWindow::_CreateMenuBar()
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
     // A menu bar in a band site, not a menu within a menu: Windows' own frame says
     // so as it adds its menu band, and only then does a click open the menus.
-    IUnknown_Exec(_psmBar, &CLSID_MenuBand, MBANDCID_NOTAREALSITE, TRUE, NULL, NULL);
+    hr = IUnknown_Exec(_psmBar, &CLSID_MenuBand, MBANDCID_NOTAREALSITE, TRUE, NULL, NULL);
+    DbgTrace(L"menu band: not a real site %08X, IMenuBand %p, events %p", hr, _pmbBar, _pwehBar);
     _pdbBar->ShowDW(TRUE);
     _SizeMenuBand();
 }
@@ -593,9 +608,22 @@ void CFolderWindow::_SizeMenuBand()
 BOOL CFolderWindow::_MenuBandEvent(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT* plres)
 {
     *plres = 0;
-    if (!_pwehBar || !hwnd || _pwehBar->IsWindowOwner(hwnd) != S_OK)
+    if (!_pwehBar || !hwnd)
         return FALSE;
-    return _pwehBar->OnWinEvent(hwnd, uMsg, wParam, lParam, plres) == S_OK;
+    HRESULT hrOwner = _pwehBar->IsWindowOwner(hwnd);
+    UINT code = uMsg == WM_NOTIFY ? reinterpret_cast<NMHDR*>(lParam)->code : LOWORD(wParam);
+    BOOL fTrace = hwnd == _hwndMenuBar && (uMsg == WM_COMMAND ||
+        (int)code == NM_LDOWN || (int)code == NM_CLICK || (int)code == TBN_DROPDOWN || (int)code == TBN_HOTITEMCHANGE);
+    if (hrOwner != S_OK)
+    {
+        if (fTrace)
+            DbgTrace(L"menu band: not its window %p (%08X)", hwnd, hrOwner);
+        return FALSE;
+    }
+    HRESULT hr = _pwehBar->OnWinEvent(hwnd, uMsg, wParam, lParam, plres);
+    if (fTrace)
+        DbgTrace(L"menu band: msg %04X code %d -> %08X lres %Id", uMsg, (int)code, hr, *plres);
+    return hr == S_OK;
 }
 
 void CFolderWindow::_SetMenuBar(HMENU hmenu)
