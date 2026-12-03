@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "cabinet.h"
 #include "FolderWindow.h"
-#include "FolderOpen.h"
 #include <shldisp.h>     // IAutoComplete2
 #include <winnetwk.h>    // Map and Disconnect Network Drive
 #include <mmsystem.h>    // the navigation sound
@@ -1610,7 +1609,11 @@ BOOL CFolderWindow::PreTranslate(MSG* pmsg)
     if (_pmbBar && _pmbBar->IsMenuMessage(pmsg) == S_OK)
     {
         LRESULT lres;
-        if (_pmbBar->TranslateMenuMessage(pmsg, &lres) == S_OK)
+        HRESULT hrTranslate = _pmbBar->TranslateMenuMessage(pmsg, &lres);
+        if (pmsg->message != WM_MOUSEMOVE && pmsg->message != WM_TIMER && pmsg->message != WM_PAINT &&
+            pmsg->message != WM_NCMOUSEMOVE)
+            DbgTrace(L"menu band: menu message %04X to %p -> %08X", pmsg->message, pmsg->hwnd, hrTranslate);
+        if (hrTranslate == S_OK)
             return TRUE;
     }
     // Alt+letter, Alt and F10: the menu band's, as in Windows' own folder windows
@@ -2069,6 +2072,23 @@ void CFolderWindow::_OnInitMenuPopup(HMENU hmenu)
 
 LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+    // what Windows' menus do while the menu band opens one
+    switch (uMsg)
+    {
+    case WM_ENTERMENULOOP:
+    case WM_EXITMENULOOP:
+    case WM_INITMENUPOPUP:
+    case WM_UNINITMENUPOPUP:
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        DbgTrace(L"menu band: frame got %04X %Ix %Ix (focus %p, foreground %p, capture %p)", uMsg, wParam, lParam,
+            GetFocus(), GetForegroundWindow(), GetCapture());
+        break;
+    case WM_MENUSELECT:
+        if (HIWORD(wParam) == 0xFFFF && !lParam)
+            DbgTrace(L"menu band: frame got menu closed");
+        break;
+    }
     switch (uMsg)
     {
     case WM_SIZE:
@@ -2496,63 +2516,126 @@ HRESULT ExplorerExOpenFolder(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
     return S_OK;
 }
 
-// *** the folder host: folders other programs open (FolderOpen.h) ***
+// *** the folder-window host: how every folder that opens reaches these windows ***
+//
+// Whatever opens a folder in Windows - a double-click, a program's "Show in
+// folder", "explorer C:\", a zip, Control Panel - ends in ExplorerFrame.dll's
+// launcher. It looks for the folder among the open windows (ShellWindows) and
+// otherwise creates the folder-window host, by class, in the shell's process:
+// IExplorerHost::ShowWindow. Windows' explorer.exe registers that class as it
+// starts its desktop; ExplorerEx's shell starts the desktop in its place, so it
+// registers the class itself and the folders open here. The interfaces are
+// ExplorerFrame.dll's, read from its public symbols.
 
-// An ID list from another process: its items must end inside what was sent.
-static BOOL IsWholeIDList(const BYTE* pb, DWORD cb)
+// What the launcher asks for (LAUNCHEXPLORERFLAGS)
+#define LEF_EXPLORE         0x00000008      // with the Folders bar
+
+// Waited on by a caller that wants the new window's browser object (the
+// ShellBrowserWindow class); the host reports how the opening went.
+struct IBrowserThreadHandshake : public IUnknown
 {
-    DWORD offset = 0;
-    while (offset + sizeof(USHORT) <= cb)
-    {
-        USHORT cbItem;
-        CopyMemory(&cbItem, pb + offset, sizeof(cbItem));
-        if (cbItem == 0)
-            return TRUE;
-        if (cbItem < sizeof(USHORT) || cbItem > cb - offset)
-            return FALSE;
-        offset += cbItem;
-    }
-    return FALSE;
-}
+    virtual HRESULT STDMETHODCALLTYPE GetEventName(PWSTR* ppszName) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetStream(IStream** ppstm) = 0;
+    virtual HRESULT STDMETHODCALLTYPE PutResult(HRESULT hr) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetResult() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetInternalEvent() = 0;
+};
 
-static LRESULT CALLBACK FolderHostWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+MIDL_INTERFACE("ff9ce68e-060d-4120-81f9-f3061c703225")
+IExplorerHost : public IUnknown
 {
-    if (uMsg == WM_COPYDATA)
-    {
-        const COPYDATASTRUCT* pcds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
-        if (!pcds || pcds->dwData != EXPLOREREX_FOLDEROPEN_MAGIC || !pcds->lpData ||
-            pcds->cbData < sizeof(DWORD) + sizeof(USHORT))
-            return 0;
-        const BYTE* pb = static_cast<const BYTE*>(pcds->lpData);
-        DWORD flags;
-        CopyMemory(&flags, pb, sizeof(flags));
-        const DWORD cbList = pcds->cbData - sizeof(DWORD);
-        if (!IsWholeIDList(pb + sizeof(DWORD), cbList))
-            return 0;
-        PIDLIST_ABSOLUTE pidl = static_cast<PIDLIST_ABSOLUTE>(CoTaskMemAlloc(cbList));
-        if (!pidl)
-            return 0;
-        CopyMemory(pidl, pb + sizeof(DWORD), cbList);
-        HRESULT hr = ExplorerExOpenFolder(pidl, (flags & EXPLOREREX_FOLDEROPEN_EXPLORE) != 0);
-        CoTaskMemFree(pidl);
-        return SUCCEEDED(hr) ? 1 : 0;
-    }
-    return DefWindowProc(hwnd, uMsg, wParam, lParam);
-}
+    virtual HRESULT STDMETHODCALLTYPE ShowWindow(PCIDLIST_ABSOLUTE pidl, DWORD flags, POINT pt, int nShow,
+        HWND hwnd, IUnknown* punk, IBrowserThreadHandshake* phs) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ShowWindowAtRect(PCIDLIST_ABSOLUTE pidl, DWORD flags, const RECT* prc,
+        int nShow) = 0;
+};
 
+// The hosts the launcher chooses among: the shell's own, the one for "launch
+// folder windows in a separate process", and Control Panel's.
+static const CLSID c_rgclsidExplorerHosts[] =
+{
+    { 0x682159d9, 0xc321, 0x47ca, { 0xb3, 0xf1, 0x30, 0xe3, 0x6b, 0x2e, 0xc8, 0xb9 } },    // DesktopExplorerHost
+    { 0xceff45ee, 0xc862, 0x41de, { 0xae, 0xe2, 0xa0, 0x22, 0xc8, 0x1e, 0xda, 0x92 } },    // SeparateSingleProcessExplorerHost
+    { 0x5bd95610, 0x9434, 0x43c2, { 0x88, 0x6c, 0x57, 0x85, 0x2c, 0xc8, 0xa1, 0x20 } },    // Control Panel's
+};
+
+// One object, for the life of the shell: the class object and the host both.
+class CExplorerHost : public IClassFactory, public IExplorerHost
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv)
+    {
+        static const QITAB qit[] =
+        {
+            QITABENT(CExplorerHost, IClassFactory),
+            QITABENT(CExplorerHost, IExplorerHost),
+            { 0 },
+        };
+        return QISearch(this, qit, riid, ppv);
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+
+    // *** IClassFactory ***
+    STDMETHODIMP CreateInstance(IUnknown* punkOuter, REFIID riid, void** ppv)
+    {
+        *ppv = NULL;
+        return punkOuter ? CLASS_E_NOAGGREGATION : QueryInterface(riid, ppv);
+    }
+    STDMETHODIMP LockServer(BOOL) { return S_OK; }
+
+    // *** IExplorerHost ***
+    STDMETHODIMP ShowWindow(PCIDLIST_ABSOLUTE pidl, DWORD flags, POINT, int, HWND, IUnknown*,
+        IBrowserThreadHandshake* phs)
+    {
+        HRESULT hr = _Open(pidl, flags);
+        if (phs)
+        {
+            // The window opens, but there is no browser object to hand over yet:
+            // the caller hears so rather than waiting.
+            phs->PutResult(SUCCEEDED(hr) ? E_NOTIMPL : hr);
+            phs->SetInternalEvent();
+        }
+        return hr;
+    }
+    STDMETHODIMP ShowWindowAtRect(PCIDLIST_ABSOLUTE pidl, DWORD flags, const RECT*, int)
+    {
+        return _Open(pidl, flags);
+    }
+
+private:
+    static HRESULT _Open(PCIDLIST_ABSOLUTE pidl, DWORD flags)
+    {
+        // no folder named: My Computer, as Windows 98's Explorer opened
+        PIDLIST_ABSOLUTE pidlComputer = NULL;
+        if (!pidl && SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, NULL, &pidlComputer)))
+            pidl = pidlComputer;
+        HRESULT hr = pidl ? ExplorerExOpenFolder(pidl, (flags & LEF_EXPLORE) != 0) : E_FAIL;
+        ILFree(pidlComputer);
+        WCHAR sz[128];
+        StringCchPrintfW(sz, ARRAYSIZE(sz), L"folder host: open (flags %08X) %08X\n", flags, hr);
+        OutputDebugStringW(sz);
+        return hr;
+    }
+};
+
+static CExplorerHost s_explorerHost;
+
+// On the shell's thread, which runs a message loop for as long as the shell
+// does: the launcher's calls arrive there.
 void ExplorerExStartFolderHost()
 {
-    static HWND s_hwndHost;
-    if (s_hwndHost)
+    static BOOL s_fStarted;
+    if (s_fStarted)
         return;
-    WNDCLASSEXW wc = { sizeof(wc) };
-    wc.lpfnWndProc = FolderHostWndProc;
-    wc.hInstance = hinstCabinet;
-    wc.lpszClassName = EXPLOREREX_FOLDERHOST_CLASS;
-    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        return;
-    s_hwndHost = CreateWindowExW(0, EXPLOREREX_FOLDERHOST_CLASS, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, hinstCabinet, NULL);
-    // programs running without elevation may hand folders to an elevated shell
-    if (s_hwndHost)
-        ChangeWindowMessageFilterEx(s_hwndHost, WM_COPYDATA, MSGFLT_ALLOW, NULL);
+    s_fStarted = TRUE;
+    for (const CLSID& clsid : c_rgclsidExplorerHosts)
+    {
+        DWORD dwCookie;
+        HRESULT hr = CoRegisterClassObject(clsid, static_cast<IClassFactory*>(&s_explorerHost),
+            CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &dwCookie);
+        WCHAR sz[128];
+        StringCchPrintfW(sz, ARRAYSIZE(sz), L"folder host: registered {%08lX-...} %08X\n", clsid.Data1, hr);
+        OutputDebugStringW(sz);
+    }
 }

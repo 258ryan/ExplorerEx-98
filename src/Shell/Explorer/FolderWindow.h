@@ -9,6 +9,7 @@
 // for the Explorer form, with the folder tree.
 HRESULT ExplorerExOpenFolder(PCIDLIST_ABSOLUTE pidl, BOOL fExplore);
 
-// Starts the folder host on the calling (shell) thread: folders other programs
-// open come to it (FolderOpen.h) and open in ExplorerEx's folder windows.
+// Registers the folder-window host on the calling (shell) thread, as Windows'
+// explorer.exe does: every folder that opens, from any program, comes to it
+// and opens in ExplorerEx's folder windows.
 void ExplorerExStartFolderHost();

@@ -99,6 +99,11 @@ public static class Windows98Probe {
             ? String.Format("a menu opened at {0},{1}-{2},{3}", m.left, m.top, m.right, m.bottom) : "no menu opened";
         return String.Format("menu bar {0:X} {1},{2}-{3},{4}: clicked {5},{6}: {7}",
             bar.ToInt64(), best.left, best.top, best.right, best.bottom, x, y, opened); }
+    // Says whether a menu is open, and where.
+    public static string OpenMenu() {
+        IntPtr menu = FindWindow("#32768", null); Rect m;
+        return (menu != IntPtr.Zero && IsWindowVisible(menu) && GetWindowRect(menu, out m))
+            ? String.Format("a menu is open at {0},{1}-{2},{3}", m.left, m.top, m.right, m.bottom) : "no menu is open"; }
     // Clicks the last item of the menu that is open.
     public static string ClickLastMenuItem() {
         IntPtr menu = FindWindow("#32768", null); Rect r;
@@ -831,6 +836,16 @@ Shot 'menubar-click'
 Start-Sleep 1
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep 1
+"===== the File menu opened with Alt+F"
+[Windows98Probe]::Focus('CabinetWClass', $null) | Out-Null
+[System.Windows.Forms.SendKeys]::SendWait('%f')
+Start-Sleep 2
+"  $([Windows98Probe]::OpenMenu())"
+Shot 'menubar-altf'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
 "===== Folder Options from the folder window's menu"
 [Windows98Probe]::Command('CabinetWClass', 0xA123)
 Start-Sleep 6
@@ -858,6 +873,23 @@ State 'select'
 Start-Process explorer.exe -ArgumentList 'shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}'
 Start-Sleep 10
 State 'controlpanel'
+
+"===== a zip opened, as a double-click opens it"
+$zipFrom = Join-Path $env:TEMP 'ziptry'
+New-Item -ItemType Directory -Force -Path $zipFrom | Out-Null
+Set-Content -Path (Join-Path $zipFrom 'readme.txt') -Value 'inside the zip'
+$zip = Join-Path $env:TEMP 'try.zip'
+Compress-Archive -Path "$zipFrom\*" -DestinationPath $zip -Force
+Start-Process $zip
+Start-Sleep 8
+State 'zip'
+"  explorer.exe processes: $((Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ', ')"
+"===== the windows Windows' shell knows of (ShellWindows)"
+try {
+    foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
+        "  $($w.HWND): $($w.LocationName) | $($w.LocationURL)"
+    }
+} catch { "  $($_.Exception.Message)" }
 
 "===== wallpaper, as Settings sets it (IDesktopWallpaper)"
 $wpDumps = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\SystemSettings.exe'
