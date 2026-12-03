@@ -4,6 +4,8 @@
 #include <shldisp.h>     // IAutoComplete2
 #include <winnetwk.h>    // Map and Disconnect Network Drive
 #include <mmsystem.h>    // the navigation sound
+#include <propvarutil.h> // ID lists to ShellWindows
+#pragma comment(lib, "propsys.lib")
 #pragma comment(lib, "mpr.lib")
 
 // ExplorerEx's folder window. The frame is the shell browser (IShellBrowser)
@@ -138,6 +140,13 @@ public:
     STDMETHODIMP OnGetDefaultIconIndex(IShellItem*, int*, int*) { return E_NOTIMPL; }
 
 private:
+    friend class CFolderAuto;
+    void _RegisterWindow();
+    void _RevokeWindow();
+    void _ReportNavigate();
+    IShellWindows* _psw;            // Windows' list of the shell's open windows
+    long _lSWCookie;
+    class CFolderAuto* _pauto;      // what that list hands to programs for this window
     ~CFolderWindow();
 
     static LRESULT CALLBACK s_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
@@ -243,6 +252,7 @@ CFolderWindow::CFolderWindow() :
     _cRef(1), _hwnd(NULL), _hwndRebar(NULL), _hwndToolbar(NULL), _hwndAddress(NULL), _hwndStatus(NULL),
     _hwndView(NULL), _psv(NULL), _hmenuFrame(NULL), _hiconSmall(NULL), _hiconLarge(NULL), _pidl(NULL),
     _iHistory(0), _fExplore(FALSE), _pnstc(NULL), _hwndTree(NULL), _dwTreeCookie(0),
+    _psw(NULL), _lSWCookie(0), _pauto(NULL),
     _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE), _bar(BAR_NONE),
     _hwndBarTitle(NULL), _hwndBarClose(NULL), _hwndSearchLabel(NULL), _hwndSearchEdit(NULL), _hwndSearchGo(NULL),
     _hfontMarlett(NULL), _psmBar(NULL), _pmbBar(NULL), _pdbBar(NULL), _pwehBar(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL),
@@ -313,6 +323,7 @@ BOOL CFolderWindow::Create(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
     }
     ShowWindow(_hwnd, SW_SHOWNORMAL);
     UpdateWindow(_hwnd);
+    _RegisterWindow();
     return TRUE;
 }
 
@@ -1330,6 +1341,7 @@ HRESULT CFolderWindow::_Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how)
     _SyncTree();
     _AnimateBrand(TRUE);
     PlayNavigationSound();
+    _ReportNavigate();
     return S_OK;
 }
 
@@ -2229,7 +2241,13 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         _Layout();
         break;
 
+    case WM_ACTIVATE:
+        if (_psw)
+            _psw->OnActivate(_lSWCookie, LOWORD(wParam) != WA_INACTIVE ? VARIANT_TRUE : VARIANT_FALSE);
+        break;
+
     case WM_DESTROY:
+        _RevokeWindow();
         _SavePlacement();
         _CloseBar();
         if (_hfontMarlett)
@@ -2516,6 +2534,378 @@ HRESULT ExplorerExOpenFolder(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
     return S_OK;
 }
 
+// *** the shell's list of open windows (ShellWindows) ***
+//
+// Windows' shell keeps a list of its folder windows: the launcher looks there
+// before opening a folder (an open one comes to the front instead), and
+// programs find windows through it (Shell.Application's Windows(), "Show in
+// folder"). Each window is in the list with an object programs can drive, the
+// browser's automation object (IWebBrowser2), and tells the list where it is.
+
+class CFolderAuto : public IWebBrowser2, public IServiceProvider
+{
+public:
+    CFolderAuto(CFolderWindow* pfw) : _cRef(1), _pfw(pfw) {}
+
+    // The window is closing: nothing is left to drive.
+    void Detach() { _pfw = NULL; }
+
+    // *** IUnknown ***
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv)
+    {
+        static const QITAB qit[] =
+        {
+            QITABENTMULTI(CFolderAuto, IDispatch, IWebBrowser2),
+            QITABENTMULTI(CFolderAuto, IWebBrowser, IWebBrowser2),
+            QITABENTMULTI(CFolderAuto, IWebBrowserApp, IWebBrowser2),
+            QITABENT(CFolderAuto, IWebBrowser2),
+            QITABENT(CFolderAuto, IServiceProvider),
+            { 0 },
+        };
+        return QISearch(this, qit, riid, ppv);
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&_cRef); }
+    STDMETHODIMP_(ULONG) Release()
+    {
+        LONG cRef = InterlockedDecrement(&_cRef);
+        if (!cRef)
+            delete this;
+        return cRef;
+    }
+
+    // *** IServiceProvider: the frame's services (its IShellBrowser and view) ***
+    STDMETHODIMP QueryService(REFGUID guidService, REFIID riid, void** ppv)
+    {
+        *ppv = NULL;
+        return _pfw ? _pfw->QueryService(guidService, riid, ppv) : E_FAIL;
+    }
+
+    // *** IDispatch, from Windows' own type library for IWebBrowser2 ***
+    STDMETHODIMP GetTypeInfoCount(UINT* pctinfo) { *pctinfo = 1; return S_OK; }
+    STDMETHODIMP GetTypeInfo(UINT itinfo, LCID, ITypeInfo** ppti)
+    {
+        *ppti = NULL;
+        if (itinfo)
+            return DISP_E_BADINDEX;
+        HRESULT hr = _TypeInfo(ppti);
+        return hr;
+    }
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR* rgszNames, UINT cNames, LCID, DISPID* rgdispid)
+    {
+        ITypeInfo* pti;
+        HRESULT hr = _TypeInfo(&pti);
+        if (SUCCEEDED(hr))
+        {
+            hr = pti->GetIDsOfNames(rgszNames, cNames, rgdispid);
+            pti->Release();
+        }
+        return hr;
+    }
+    STDMETHODIMP Invoke(DISPID dispid, REFIID, LCID, WORD wFlags, DISPPARAMS* pdp, VARIANT* pvarResult,
+        EXCEPINFO* pei, UINT* puArgErr)
+    {
+        ITypeInfo* pti;
+        HRESULT hr = _TypeInfo(&pti);
+        if (SUCCEEDED(hr))
+        {
+            hr = pti->Invoke(static_cast<IWebBrowser2*>(this), dispid, wFlags, pdp, pvarResult, pei, puArgErr);
+            pti->Release();
+        }
+        return hr;
+    }
+
+    // *** IWebBrowser ***
+    STDMETHODIMP GoBack() { return _Command(IDM_FW_BACK); }
+    STDMETHODIMP GoForward() { return _Command(IDM_FW_FORWARD); }
+    STDMETHODIMP GoHome() { return E_NOTIMPL; }
+    STDMETHODIMP GoSearch() { return _Command(IDM_FW_BAR_SEARCH); }
+    STDMETHODIMP Navigate(BSTR URL, VARIANT*, VARIANT*, VARIANT*, VARIANT*)
+    {
+        VARIANT var;
+        var.vt = VT_BSTR;
+        var.bstrVal = URL;
+        return Navigate2(&var, NULL, NULL, NULL, NULL);
+    }
+    STDMETHODIMP Refresh() { return _Command(IDM_FW_REFRESH); }
+    STDMETHODIMP Refresh2(VARIANT*) { return _Command(IDM_FW_REFRESH); }
+    STDMETHODIMP Stop() { return S_OK; }
+    STDMETHODIMP get_Application(IDispatch** ppDisp) { return QueryInterface(IID_PPV_ARGS(ppDisp)); }
+    STDMETHODIMP get_Parent(IDispatch** ppDisp) { return QueryInterface(IID_PPV_ARGS(ppDisp)); }
+    STDMETHODIMP get_Container(IDispatch** ppDisp) { *ppDisp = NULL; return S_OK; }
+    // the folder's own object (Shell.FolderView): its items, its selection
+    STDMETHODIMP get_Document(IDispatch** ppDisp)
+    {
+        *ppDisp = NULL;
+        if (!_pfw || !_pfw->_psv)
+            return E_FAIL;
+        return _pfw->_psv->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(ppDisp));
+    }
+    STDMETHODIMP get_TopLevelContainer(VARIANT_BOOL* pBool) { *pBool = VARIANT_TRUE; return S_OK; }
+    STDMETHODIMP get_Type(BSTR* Type) { return _String(L"File Folder", Type); }
+    STDMETHODIMP get_Left(long* pl) { return _Rect(pl, 0); }
+    STDMETHODIMP put_Left(long Left) { return _Move(0, Left); }
+    STDMETHODIMP get_Top(long* pl) { return _Rect(pl, 1); }
+    STDMETHODIMP put_Top(long Top) { return _Move(1, Top); }
+    STDMETHODIMP get_Width(long* pl) { return _Rect(pl, 2); }
+    STDMETHODIMP put_Width(long Width) { return _Move(2, Width); }
+    STDMETHODIMP get_Height(long* pl) { return _Rect(pl, 3); }
+    STDMETHODIMP put_Height(long Height) { return _Move(3, Height); }
+    STDMETHODIMP get_LocationName(BSTR* LocationName) { return _Name(SIGDN_NORMALDISPLAY, LocationName); }
+    STDMETHODIMP get_LocationURL(BSTR* LocationURL)
+    {
+        // Windows gives a file: URL for a folder on disk, and nothing for the others
+        HRESULT hr = _Name(SIGDN_URL, LocationURL);
+        if (FAILED(hr))
+            hr = _String(L"", LocationURL);
+        return hr;
+    }
+    STDMETHODIMP get_Busy(VARIANT_BOOL* pBool) { *pBool = VARIANT_FALSE; return S_OK; }
+
+    // *** IWebBrowserApp ***
+    STDMETHODIMP Quit()
+    {
+        if (_pfw && _pfw->_hwnd)
+            PostMessage(_pfw->_hwnd, WM_CLOSE, 0, 0);
+        return S_OK;
+    }
+    STDMETHODIMP ClientToWindow(int*, int*) { return E_NOTIMPL; }
+    STDMETHODIMP PutProperty(BSTR, VARIANT) { return E_NOTIMPL; }
+    STDMETHODIMP GetProperty(BSTR, VARIANT* pvtValue) { VariantInit(pvtValue); return S_OK; }
+    STDMETHODIMP get_Name(BSTR* Name) { return _String(L"Windows Explorer", Name); }
+    STDMETHODIMP get_HWND(SHANDLE_PTR* pHWND)
+    {
+        *pHWND = _pfw ? reinterpret_cast<SHANDLE_PTR>(_pfw->_hwnd) : 0;
+        return _pfw ? S_OK : E_FAIL;
+    }
+    STDMETHODIMP get_FullName(BSTR* FullName)
+    {
+        WCHAR sz[MAX_PATH];
+        GetModuleFileNameW(NULL, sz, ARRAYSIZE(sz));
+        return _String(sz, FullName);
+    }
+    STDMETHODIMP get_Path(BSTR* Path)
+    {
+        WCHAR sz[MAX_PATH];
+        GetModuleFileNameW(NULL, sz, ARRAYSIZE(sz));
+        PathRemoveFileSpecW(sz);
+        PathAddBackslashW(sz);
+        return _String(sz, Path);
+    }
+    STDMETHODIMP get_Visible(VARIANT_BOOL* pBool)
+    {
+        *pBool = (_pfw && IsWindowVisible(_pfw->_hwnd)) ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+    STDMETHODIMP put_Visible(VARIANT_BOOL Value)
+    {
+        if (!_pfw)
+            return E_FAIL;
+        ShowWindow(_pfw->_hwnd, Value ? SW_SHOW : SW_HIDE);
+        if (Value)
+            SetForegroundWindow(_pfw->_hwnd);
+        return S_OK;
+    }
+    STDMETHODIMP get_StatusBar(VARIANT_BOOL* pBool)
+    {
+        *pBool = (_pfw && IsWindowVisible(_pfw->_hwndStatus)) ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+    STDMETHODIMP put_StatusBar(VARIANT_BOOL) { return E_NOTIMPL; }
+    STDMETHODIMP get_StatusText(BSTR* StatusText) { return _String(L"", StatusText); }
+    STDMETHODIMP put_StatusText(BSTR StatusText)
+    {
+        return _pfw ? _pfw->SetStatusTextSB(StatusText) : E_FAIL;
+    }
+    STDMETHODIMP get_ToolBar(int* Value) { *Value = 1; return S_OK; }
+    STDMETHODIMP put_ToolBar(int) { return E_NOTIMPL; }
+    STDMETHODIMP get_MenuBar(VARIANT_BOOL* Value) { *Value = VARIANT_TRUE; return S_OK; }
+    STDMETHODIMP put_MenuBar(VARIANT_BOOL) { return E_NOTIMPL; }
+    STDMETHODIMP get_FullScreen(VARIANT_BOOL* pbFullScreen) { *pbFullScreen = VARIANT_FALSE; return S_OK; }
+    STDMETHODIMP put_FullScreen(VARIANT_BOOL) { return E_NOTIMPL; }
+
+    // *** IWebBrowser2 ***
+    STDMETHODIMP Navigate2(VARIANT* URL, VARIANT*, VARIANT*, VARIANT*, VARIANT*)
+    {
+        if (!_pfw || !URL)
+            return E_INVALIDARG;
+        PIDLIST_ABSOLUTE pidl = NULL;
+        HRESULT hr = E_INVALIDARG;
+        VARIANT* pvar = (URL->vt == (VT_BYREF | VT_VARIANT)) ? URL->pvarVal : URL;
+        if (pvar->vt == VT_BSTR && pvar->bstrVal)
+        {
+            hr = SHParseDisplayName(pvar->bstrVal, NULL, &pidl, 0, NULL);
+        }
+        else if (pvar->vt == (VT_ARRAY | VT_UI1) && pvar->parray)
+        {
+            // an ID list, as the shell passes one
+            void* pv;
+            if (SUCCEEDED(SafeArrayAccessData(pvar->parray, &pv)))
+            {
+                ULONG cb = pvar->parray->rgsabound[0].cElements;
+                if (cb >= sizeof(USHORT))
+                {
+                    pidl = static_cast<PIDLIST_ABSOLUTE>(CoTaskMemAlloc(cb));
+                    if (pidl)
+                    {
+                        CopyMemory(pidl, pv, cb);
+                        hr = S_OK;
+                    }
+                }
+                SafeArrayUnaccessData(pvar->parray);
+            }
+        }
+        if (SUCCEEDED(hr))
+        {
+            hr = _pfw->BrowseObject(pidl, SBSP_ABSOLUTE | SBSP_SAMEBROWSER);
+            CoTaskMemFree(pidl);
+        }
+        return hr;
+    }
+    STDMETHODIMP QueryStatusWB(OLECMDID, OLECMDF* pcmdf) { *pcmdf = (OLECMDF)0; return S_OK; }
+    STDMETHODIMP ExecWB(OLECMDID, OLECMDEXECOPT, VARIANT*, VARIANT*) { return E_NOTIMPL; }
+    STDMETHODIMP ShowBrowserBar(VARIANT*, VARIANT*, VARIANT*) { return E_NOTIMPL; }
+    STDMETHODIMP get_ReadyState(READYSTATE* plReadyState) { *plReadyState = READYSTATE_COMPLETE; return S_OK; }
+    STDMETHODIMP get_Offline(VARIANT_BOOL* pbOffline) { *pbOffline = VARIANT_FALSE; return S_OK; }
+    STDMETHODIMP put_Offline(VARIANT_BOOL) { return S_OK; }
+    STDMETHODIMP get_Silent(VARIANT_BOOL* pbSilent) { *pbSilent = VARIANT_FALSE; return S_OK; }
+    STDMETHODIMP put_Silent(VARIANT_BOOL) { return S_OK; }
+    STDMETHODIMP get_RegisterAsBrowser(VARIANT_BOOL* pbRegister) { *pbRegister = VARIANT_TRUE; return S_OK; }
+    STDMETHODIMP put_RegisterAsBrowser(VARIANT_BOOL) { return S_OK; }
+    STDMETHODIMP get_RegisterAsDropTarget(VARIANT_BOOL* pbRegister) { *pbRegister = VARIANT_TRUE; return S_OK; }
+    STDMETHODIMP put_RegisterAsDropTarget(VARIANT_BOOL) { return S_OK; }
+    STDMETHODIMP get_TheaterMode(VARIANT_BOOL* pbRegister) { *pbRegister = VARIANT_FALSE; return S_OK; }
+    STDMETHODIMP put_TheaterMode(VARIANT_BOOL) { return S_OK; }
+    STDMETHODIMP get_AddressBar(VARIANT_BOOL* Value) { *Value = VARIANT_TRUE; return S_OK; }
+    STDMETHODIMP put_AddressBar(VARIANT_BOOL) { return E_NOTIMPL; }
+    STDMETHODIMP get_Resizable(VARIANT_BOOL* Value) { *Value = VARIANT_TRUE; return S_OK; }
+    STDMETHODIMP put_Resizable(VARIANT_BOOL) { return S_OK; }
+
+private:
+    ~CFolderAuto() {}
+
+    static HRESULT _TypeInfo(ITypeInfo** ppti)
+    {
+        *ppti = NULL;
+        ITypeLib* ptl;
+        // Windows' "Microsoft Internet Controls" type library, which describes IWebBrowser2
+        static const GUID c_libidSHDocVw =
+            { 0xEAB22AC0, 0x30C1, 0x11CF, { 0xA7, 0xEB, 0x00, 0x00, 0xC0, 0x5B, 0xAE, 0x0B } };
+        HRESULT hr = LoadRegTypeLib(c_libidSHDocVw, 1, 1, LOCALE_USER_DEFAULT, &ptl);
+        if (SUCCEEDED(hr))
+        {
+            hr = ptl->GetTypeInfoOfGuid(IID_IWebBrowser2, ppti);
+            ptl->Release();
+        }
+        return hr;
+    }
+    HRESULT _Command(UINT id)
+    {
+        if (!_pfw || !_pfw->_hwnd)
+            return E_FAIL;
+        SendMessage(_pfw->_hwnd, WM_COMMAND, id, 0);
+        return S_OK;
+    }
+    static HRESULT _String(PCWSTR psz, BSTR* pbstr)
+    {
+        *pbstr = SysAllocString(psz);
+        return *pbstr ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT _Name(SIGDN sigdn, BSTR* pbstr)
+    {
+        *pbstr = NULL;
+        if (!_pfw || !_pfw->_pidl)
+            return E_FAIL;
+        PWSTR psz;
+        HRESULT hr = SHGetNameFromIDList(_pfw->_pidl, sigdn, &psz);
+        if (SUCCEEDED(hr))
+        {
+            hr = _String(psz, pbstr);
+            CoTaskMemFree(psz);
+        }
+        return hr;
+    }
+    HRESULT _Rect(long* pl, int which)
+    {
+        RECT rc = {};
+        if (!_pfw || !GetWindowRect(_pfw->_hwnd, &rc))
+            return E_FAIL;
+        *pl = which == 0 ? rc.left : which == 1 ? rc.top : which == 2 ? rc.right - rc.left : rc.bottom - rc.top;
+        return S_OK;
+    }
+    HRESULT _Move(int which, long value)
+    {
+        RECT rc;
+        if (!_pfw || !GetWindowRect(_pfw->_hwnd, &rc))
+            return E_FAIL;
+        int x = rc.left, y = rc.top, cx = rc.right - rc.left, cy = rc.bottom - rc.top;
+        (which == 0 ? x : which == 1 ? y : which == 2 ? cx : cy) = value;
+        SetWindowPos(_pfw->_hwnd, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        return S_OK;
+    }
+
+    LONG _cRef;
+    CFolderWindow* _pfw;
+};
+
+// In the list once the window is up; Windows' shell then finds the folder open.
+void CFolderWindow::_RegisterWindow()
+{
+    if (_psw)
+        return;
+    if (FAILED(CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_ALL, IID_PPV_ARGS(&_psw))))
+    {
+        _psw = NULL;
+        return;
+    }
+    _pauto = new (std::nothrow) CFolderAuto(this);
+    HRESULT hr = _pauto ? _psw->Register(static_cast<IWebBrowser2*>(_pauto), HandleToLong(_hwnd), SWC_EXPLORER,
+        &_lSWCookie) : E_OUTOFMEMORY;
+    DbgTrace(L"shell windows: registered %p -> %08X cookie %ld", _hwnd, hr, _lSWCookie);
+    if (FAILED(hr))
+    {
+        if (_pauto)
+        {
+            _pauto->Detach();
+            _pauto->Release();
+        }
+        _pauto = NULL;
+        _psw->Release();
+        _psw = NULL;
+        return;
+    }
+    _psw->OnCreated(_lSWCookie, static_cast<IWebBrowser2*>(_pauto));
+    _ReportNavigate();
+}
+
+// Where the window is now, by ID list, as Windows' own windows tell it.
+void CFolderWindow::_ReportNavigate()
+{
+    if (!_psw || !_pidl)
+        return;
+    VARIANT var;
+    if (SUCCEEDED(InitVariantFromBuffer(_pidl, ILGetSize(_pidl), &var)))
+    {
+        _psw->OnNavigate(_lSWCookie, &var);
+        VariantClear(&var);
+    }
+}
+
+void CFolderWindow::_RevokeWindow()
+{
+    if (_psw)
+    {
+        _psw->Revoke(_lSWCookie);
+        _psw->Release();
+        _psw = NULL;
+    }
+    if (_pauto)
+    {
+        _pauto->Detach();
+        _pauto->Release();
+        _pauto = NULL;
+    }
+}
+
 // *** the folder-window host: how every folder that opens reaches these windows ***
 //
 // Whatever opens a folder in Windows - a double-click, a program's "Show in
@@ -2550,13 +2940,17 @@ IExplorerHost : public IUnknown
         int nShow) = 0;
 };
 
-// The hosts the launcher chooses among: the shell's own, the one for "launch
-// folder windows in a separate process", and Control Panel's.
+// The hosts Windows asks for: the shell's own, the one for "launch folder
+// windows in a separate process", Control Panel's, and the one a program
+// outside the shell asks for.
 static const CLSID c_rgclsidExplorerHosts[] =
 {
     { 0x682159d9, 0xc321, 0x47ca, { 0xb3, 0xf1, 0x30, 0xe3, 0x6b, 0x2e, 0xc8, 0xb9 } },    // DesktopExplorerHost
     { 0xceff45ee, 0xc862, 0x41de, { 0xae, 0xe2, 0xa0, 0x22, 0xc8, 0x1e, 0xda, 0x92 } },    // SeparateSingleProcessExplorerHost
     { 0x5bd95610, 0x9434, 0x43c2, { 0x88, 0x6c, 0x57, 0x85, 0x2c, 0xc8, 0xa1, 0x20 } },    // Control Panel's
+    // the host a further explorer.exe and "Show in folder" ask for; Windows
+    // serves it from a new explorer.exe each time (/factory)
+    { 0x75dff2b7, 0x6936, 0x4c06, { 0xa8, 0xbb, 0x67, 0x6a, 0x7b, 0x00, 0xb2, 0x4b } },
 };
 
 // One object, for the life of the shell: the class object and the host both.

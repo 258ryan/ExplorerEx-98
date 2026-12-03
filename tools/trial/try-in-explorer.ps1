@@ -81,8 +81,15 @@ public static class Windows98Probe {
     // Clicks the first name on a folder window's menu bar: the highest toolbar in
     // its rebar. Says whether a menu opened.
     public static string ClickMenuBar(string windowClass) {
-        IntPtr w = FindWindow(windowClass, null);
-        if (w == IntPtr.Zero) return "no " + windowClass + " window";
+        // ExplorerEx's window: the one in the shell's own process
+        uint shell; GetWindowThreadProcessId(GetShellWindow(), out shell);
+        IntPtr w = IntPtr.Zero;
+        EnumWindows((c, d) => {
+            StringBuilder name = new StringBuilder(64); GetClassName(c, name, 64); uint process;
+            GetWindowThreadProcessId(c, out process);
+            if (name.ToString() == windowClass && process == shell && IsWindowVisible(c)) { w = c; return false; }
+            return true; }, IntPtr.Zero);
+        if (w == IntPtr.Zero) return "no " + windowClass + " window of the shell's";
         IntPtr bar = IntPtr.Zero; Rect best = new Rect(); best.top = int.MaxValue;
         EnumChildWindows(w, (c, d) => {
             StringBuilder name = new StringBuilder(64); GetClassName(c, name, 64); Rect r;
@@ -884,6 +891,14 @@ Start-Process $zip
 Start-Sleep 8
 State 'zip'
 "  explorer.exe processes: $((Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ', ')"
+"===== the folder-window host classes, as Windows registers them"
+foreach ($c in '{682159d9-c321-47ca-b3f1-30e36b2ec8b9}', '{ceff45ee-c862-41de-aee2-a022c81eda92}',
+               '{5bd95610-9434-43c2-886c-57852cc8a120}', '{75dff2b7-6936-4c06-a8bb-676a7b00b24b}') {
+    $k = Get-Item "Registry::HKEY_CLASSES_ROOT\CLSID\$c" -ErrorAction SilentlyContinue
+    $local = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\CLSID\$c\LocalServer32" -ErrorAction SilentlyContinue).'(default)'
+    $inproc = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\CLSID\$c\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+    "  $c $(if ($k) { $k.GetValue('') }) | local: $local | inproc: $inproc"
+}
 "===== the windows Windows' shell knows of (ShellWindows)"
 try {
     foreach ($w in (New-Object -ComObject Shell.Application).Windows()) {
