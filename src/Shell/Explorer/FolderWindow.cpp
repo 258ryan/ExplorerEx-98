@@ -3,6 +3,8 @@
 #include "FolderWindow.h"
 #include "FolderOpen.h"
 #include <shldisp.h>     // IAutoComplete2
+#include <winnetwk.h>    // Map and Disconnect Network Drive
+#pragma comment(lib, "mpr.lib")
 
 // ExplorerEx's folder window. The frame is the shell browser (IShellBrowser)
 // that the folder's own view lives in; menus are merged with the view's in the
@@ -15,39 +17,59 @@
 #define CX_TREE_DEFAULT     200
 #define CX_TREE_MIN         60
 
-// The frame's own commands, in the browser's range (the view's is below 0x8000)
-#define IDC_REBAR           (FCIDM_BROWSERFIRST + 0x100)
-#define IDC_TOOLBAR         (FCIDM_BROWSERFIRST + 0x101)
-#define IDC_ADDRESS         (FCIDM_BROWSERFIRST + 0x102)
-#define IDC_STATUS          (FCIDM_BROWSERFIRST + 0x103)
+// The frame's commands, in the browser's range (the view's is below 0x8000).
+// Those on the menus are the numbers Windows 98's own menu (BROWSELC.DLL,
+// MENU 266) gives them, so that menu can be used as it is.
+#define IDM_FW_CLOSE        0xA021
+#define IDM_FW_UP           0xA022
+#define IDM_FW_DELETE       0xA023
+#define IDM_FW_PROPERTIES   0xA025
+#define IDM_FW_CUT          0xA041
+#define IDM_FW_COPY         0xA042
+#define IDM_FW_PASTE        0xA043
+#define IDM_FW_MAPDRIVE     0xA081
+#define IDM_FW_DISCONNECT   0xA082
+#define IDM_FW_ABOUT        0xA102
+#define IDM_FW_BACK         0xA121
+#define IDM_FW_FORWARD      0xA122
+#define IDM_FW_FOLDEROPTIONS 0xA123
+#define IDM_FW_MYCOMPUTER   0xA132
+#define IDM_FW_INETOPTIONS  0xA171
+#define IDM_FW_ORGANIZEFAV  0xA172
+#define IDM_FW_ADDFAV       0xA173
+#define IDM_FW_SYNCHRONIZE  0xA176
+#define IDM_FW_FAVEMPTY     0xA17E
+#define IDM_FW_TOOLBARS     0xA201      // the Toolbars submenu
+#define IDM_FW_STATUSBAR    0xA202
+#define IDM_FW_TOOLBAR      0xA204      // Standard Buttons
+#define IDM_FW_ADDRESSBAR   0xA205
+#define IDM_FW_TEXTLABELS   0xA207
+#define IDM_FW_REFRESH      0xA220
+#define IDM_FW_BAR_SEARCH   0xA231
+#define IDM_FW_BAR_FAVORITES 0xA232
+#define IDM_FW_BAR_HISTORY  0xA233
+#define IDM_FW_BAR_FOLDERS  0xA235
+#define IDM_FW_UNDO         0xA321
 
-#define IDM_FW_CLOSE        (FCIDM_BROWSERFIRST + 0x110)
-#define IDM_FW_BACK         (FCIDM_BROWSERFIRST + 0x111)
-#define IDM_FW_FORWARD      (FCIDM_BROWSERFIRST + 0x112)
-#define IDM_FW_UP           (FCIDM_BROWSERFIRST + 0x113)
-#define IDM_FW_CUT          (FCIDM_BROWSERFIRST + 0x114)
-#define IDM_FW_COPY         (FCIDM_BROWSERFIRST + 0x115)
-#define IDM_FW_PASTE        (FCIDM_BROWSERFIRST + 0x116)
-#define IDM_FW_DELETE       (FCIDM_BROWSERFIRST + 0x117)
-#define IDM_FW_PROPERTIES   (FCIDM_BROWSERFIRST + 0x118)
-#define IDM_FW_TOOLBAR      (FCIDM_BROWSERFIRST + 0x119)
-#define IDM_FW_ADDRESSBAR   (FCIDM_BROWSERFIRST + 0x11A)
-#define IDM_FW_STATUSBAR    (FCIDM_BROWSERFIRST + 0x11B)
-#define IDM_FW_ABOUT        (FCIDM_BROWSERFIRST + 0x11C)
-#define IDM_FW_BAR_SEARCH   (FCIDM_BROWSERFIRST + 0x120)
-#define IDM_FW_BAR_FAVORITES (FCIDM_BROWSERFIRST + 0x121)
-#define IDM_FW_BAR_HISTORY  (FCIDM_BROWSERFIRST + 0x122)
-#define IDM_FW_BAR_FOLDERS  (FCIDM_BROWSERFIRST + 0x123)
-#define IDM_FW_BAR_CLOSE    (FCIDM_BROWSERFIRST + 0x124)
-#define IDM_FW_SEARCH_NOW   (FCIDM_BROWSERFIRST + 0x125)
-#define IDC_SEARCHEDIT      (FCIDM_BROWSERFIRST + 0x126)
-#define IDM_FW_TEXTLABELS   (FCIDM_BROWSERFIRST + 0x127)
-#define IDM_FW_UNDO         (FCIDM_BROWSERFIRST + 0x128)
-#define IDM_FW_VIEWS        (FCIDM_BROWSERFIRST + 0x129)
-#define IDC_MENUBAR         (FCIDM_BROWSERFIRST + 0x12A)
-#define IDC_BRAND           (FCIDM_BROWSERFIRST + 0x12B)
-#define IDM_MENUBAR_FIRST   (FCIDM_BROWSERFIRST + 0x140)    // one per menu on the menu bar
-#define IDM_MENUBAR_LAST    (FCIDM_BROWSERFIRST + 0x15F)
+// Windows 98's menus: the folder window's, and the Toolbars submenu's items
+#define WIN98_MENU_FRAME    266
+#define WIN98_MENU_TOOLBARS 264
+
+// the frame's own windows and commands, past all of Windows 98's numbers
+#define IDC_REBAR           0xA500
+#define IDC_TOOLBAR         0xA501
+#define IDC_ADDRESS         0xA502
+#define IDC_STATUS          0xA503
+#define IDC_MENUBAR         0xA504
+#define IDC_BRAND           0xA505
+#define IDC_SEARCHEDIT      0xA506
+#define IDM_FW_BAR_CLOSE    0xA507
+#define IDM_FW_SEARCH_NOW   0xA508
+#define IDM_FW_VIEWS        0xA509
+#define IDM_MENUBAR_FIRST   0xA540      // one per menu on the menu bar
+#define IDM_MENUBAR_LAST    0xA55F
+#define IDM_FAV_FIRST       0xA600      // the Favorites menu's favorites
+#define IDM_FAV_LAST        0xA6FF
 #define TIMER_BRAND         1
 
 // The Explorer bars, in the order of View > Explorer Bar
@@ -125,6 +147,11 @@ private:
 
     void _CreateBars();
     void _AddMenus(HMENU hmenu);
+    void _NavigateKnown(REFKNOWNFOLDERID kfid);
+    void _AddFavorite();
+    void _FillFavorites(HMENU hmenu);
+    void _OpenFavorite(UINT index);
+    void _LoadBrand(int cx);
     void _Layout();
     RECT _ViewRect();
     HRESULT _Navigate(PCIDLIST_ABSOLUTE pidl, NAVIGATE how);
@@ -210,6 +237,7 @@ private:
     BOOL _fTextLabels;
     UINT _iViewsImage;
 
+    std::vector<PIDLIST_ABSOLUTE> _favorites;   // what the Favorites menu lists, while it is open
     HWND _hwndBrand;                // the Windows logo at the end of the menu bar
     HBITMAP _hbmBrand;              // its frames, one above the other
     int _cxBrand;
@@ -246,6 +274,8 @@ CFolderWindow::~CFolderWindow()
         ImageList_Destroy(_himlHot);
     if (_hbmBrand)
         DeleteObject(_hbmBrand);
+    for (PIDLIST_ABSOLUTE pidl : _favorites)
+        ILFree(pidl);
 }
 
 BOOL CFolderWindow::Create(PCIDLIST_ABSOLUTE pidl, BOOL fExplore)
@@ -494,16 +524,10 @@ void CFolderWindow::_SetMenuBar(HMENU hmenu)
 // own pictures; it turns while a folder opens. Without those, no logo.
 void CFolderWindow::_CreateBrand()
 {
-    HMODULE hmod = Win98Browseui();
-    if (!hmod)
+    // the large logo with text labels, as Windows 98 shows it; the middle one without
+    _LoadBrand(_fTextLabels ? 38 : 26);
+    if (!_hbmBrand)
         return;
-    static const struct { int id; int cx; } logos[] = { { WIN98_LOGO_22, 22 }, { WIN98_LOGO_26, 26 }, { WIN98_LOGO_38, 38 } };
-    _hbmBrand = (HBITMAP)LoadImageW(hmod, MAKEINTRESOURCEW(logos[0].id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
-    _cxBrand = logos[0].cx;
-    BITMAP bm;
-    if (!_hbmBrand || !GetObject(_hbmBrand, sizeof(bm), &bm) || bm.bmHeight < _cxBrand)
-        return;
-    _cBrandFrames = bm.bmHeight / _cxBrand;
 
     WNDCLASSEXW wc = { sizeof(wc) };
     if (!GetClassInfoExW(hinstCabinet, L"ExplorerEx.Brand", &wc))
@@ -529,6 +553,40 @@ void CFolderWindow::_CreateBrand()
     band.cyMinChild = _cxBrand;
     band.wID = BAND_BRAND;
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
+}
+
+void CFolderWindow::_LoadBrand(int cx)
+{
+    HMODULE hmod = Win98Browseui();
+    if (!hmod || cx == _cxBrand)
+        return;
+    int id = cx >= 38 ? WIN98_LOGO_38 : cx >= 26 ? WIN98_LOGO_26 : WIN98_LOGO_22;
+    HBITMAP hbm = (HBITMAP)LoadImageW(hmod, MAKEINTRESOURCEW(id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    BITMAP bm;
+    if (!hbm || !GetObject(hbm, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight < bm.bmWidth)
+    {
+        if (hbm)
+            DeleteObject(hbm);
+        return;
+    }
+    if (_hbmBrand)
+        DeleteObject(_hbmBrand);
+    _hbmBrand = hbm;
+    _cxBrand = bm.bmWidth;
+    _cBrandFrames = bm.bmHeight / _cxBrand;
+    _iBrandFrame = 0;
+
+    int index = _hwndRebar ? (int)SendMessage(_hwndRebar, RB_IDTOINDEX, BAND_BRAND, 0) : -1;
+    if (index >= 0)
+    {
+        REBARBANDINFOW band = { sizeof(band) };
+        band.fMask = RBBIM_CHILDSIZE | RBBIM_SIZE;
+        band.cxMinChild = band.cx = _cxBrand;
+        band.cyMinChild = _cxBrand;
+        SendMessage(_hwndRebar, RB_SETBANDINFOW, index, (LPARAM)&band);
+    }
+    if (_hwndBrand)
+        InvalidateRect(_hwndBrand, NULL, TRUE);
 }
 
 LRESULT CALLBACK CFolderWindow::s_BrandProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -663,6 +721,7 @@ void CFolderWindow::_SetTextLabels(BOOL fLabels)
     }
     SendMessage(_hwndToolbar, TB_SETBUTTONSIZE, 0, 0);
     _SizeBand(BAND_TOOLBAR, _hwndToolbar);
+    _LoadBrand(fLabels ? 38 : 26);
     _Layout();
 }
 
@@ -877,10 +936,159 @@ void CFolderWindow::_ExitMenuMode()
         SetFocus(hwndFocus);
 }
 
-// File, Edit, View, Go and Help, with the frame's own commands; the view adds
-// its commands to them by their FCIDM_MENU_ IDs.
+// Windows 98's own menus, from the user's BROWSELC.DLL, read as data.
+static HMODULE Win98Browselc()
+{
+    static HMODULE s_hmod;
+    static BOOL s_fLooked;
+    if (!s_fLooked)
+    {
+        s_fLooked = TRUE;
+        WCHAR path[MAX_PATH];
+        if (Win98File(L"BROWSELC.DLL", path))
+            s_hmod = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    }
+    return s_hmod;
+}
+
+// No separator first, last, or after another, in a menu and its submenus.
+static void TidySeparators(HMENU hmenu)
+{
+    BOOL fLastSep = TRUE;
+    for (int i = 0; i < GetMenuItemCount(hmenu); )
+    {
+        MENUITEMINFOW mii = { sizeof(mii) };
+        mii.fMask = MIIM_FTYPE | MIIM_SUBMENU;
+        GetMenuItemInfoW(hmenu, i, TRUE, &mii);
+        if (mii.hSubMenu)
+            TidySeparators(mii.hSubMenu);
+        BOOL fSep = (mii.fType & MFT_SEPARATOR) != 0;
+        if (fSep && fLastSep)
+        {
+            DeleteMenu(hmenu, i, MF_BYPOSITION);
+            continue;
+        }
+        fLastSep = fSep;
+        i++;
+    }
+    int count = GetMenuItemCount(hmenu);
+    if (count > 0 && fLastSep)
+        DeleteMenu(hmenu, count - 1, MF_BYPOSITION);
+}
+
+static void DeleteEvery(HMENU hmenu, UINT id)
+{
+    while (DeleteMenu(hmenu, id, MF_BYCOMMAND))
+        ;
+}
+
+// Windows 98's folder-window menu: File, Edit, View, Go, Favorites, Tools,
+// Help, with Windows 98's words and command numbers. Gone from it are what
+// Windows no longer has (Work Offline, Java Console, the home page, Channel
+// Guide, Outlook's and NetMeeting's items) and what this window has no part
+// for; separators held for those go with them.
+static BOOL AddWin98Menus(HMENU hmenu)
+{
+    HMODULE hmod = Win98Browselc();
+    HMENU hmenu98 = hmod ? LoadMenuW(hmod, MAKEINTRESOURCEW(WIN98_MENU_FRAME)) : NULL;
+    if (!hmenu98)
+        return FALSE;
+
+    static const UINT gone[] =
+    {
+        0xA026,                                     // Work Offline
+        0xA21C,                                     // Java Console
+        0xA125, 0xA128, 0xA126,                     // Home Page, Channel Guide, Search the Web
+        0xA12A, 0xA12B,                             // Mail, News
+        0xA341, 0xA342, 0xA343, 0xA344, 0xA345, 0xA346,   // Outlook's and NetMeeting's
+        0xA23A,                                     // a third party's Explorer bar
+    };
+    for (UINT id : gone)
+        DeleteEvery(hmenu98, id);
+
+    // View > Toolbars: Windows 98's own items for the bars this window has
+    HMENU hmenuToolbars98 = LoadMenuW(hmod, MAKEINTRESOURCEW(WIN98_MENU_TOOLBARS));
+    HMENU hmenuToolbarItems = hmenuToolbars98 ? GetSubMenu(hmenuToolbars98, 0) : NULL;
+    if (hmenuToolbarItems)
+    {
+        for (int i = GetMenuItemCount(hmenuToolbarItems) - 1; i >= 0; i--)
+        {
+            UINT id = GetMenuItemID(hmenuToolbarItems, i);
+            if (id != IDM_FW_TOOLBAR && id != IDM_FW_ADDRESSBAR && id != IDM_FW_TEXTLABELS && id != 0xA208)
+                DeleteMenu(hmenuToolbarItems, i, MF_BYPOSITION);
+        }
+        RemoveMenu(hmenuToolbars98, 0, MF_BYPOSITION);
+        MENUITEMINFOW mii = { sizeof(mii) };
+        mii.fMask = MIIM_SUBMENU;
+        HMENU hmenuOld = NULL;
+        if (GetMenuItemInfoW(hmenu98, IDM_FW_TOOLBARS, FALSE, &mii))
+            hmenuOld = mii.hSubMenu;
+        mii.hSubMenu = hmenuToolbarItems;
+        if (SetMenuItemInfoW(hmenu98, IDM_FW_TOOLBARS, FALSE, &mii) && hmenuOld)
+            DestroyMenu(hmenuOld);
+    }
+    if (hmenuToolbars98)
+        DestroyMenu(hmenuToolbars98);
+
+    // Tools > Find: Windows 98 lists its Find extensions there; here, the
+    // Search bar's Files or Folders
+    MENUITEMINFOW miiFind = { sizeof(miiFind) };
+    miiFind.fMask = MIIM_SUBMENU;
+    if (GetMenuItemInfoW(hmenu98, FCIDM_MENU_FIND, FALSE, &miiFind) && miiFind.hSubMenu)
+    {
+        while (GetMenuItemCount(miiFind.hSubMenu) > 0)
+            DeleteMenu(miiFind.hSubMenu, 0, MF_BYPOSITION);
+        AppendMenuW(miiFind.hSubMenu, MF_STRING, IDM_FW_BAR_SEARCH, L"&Files or Folders...");
+    }
+
+    // View > Go To carries Go's ID; only the Go menu itself should answer to it
+    MENUITEMINFOW miiView = { sizeof(miiView) };
+    miiView.fMask = MIIM_SUBMENU;
+    if (GetMenuItemInfoW(hmenu98, 2, TRUE, &miiView) && miiView.hSubMenu)
+    {
+        for (int i = 0; i < GetMenuItemCount(miiView.hSubMenu); i++)
+        {
+            MENUITEMINFOW mii = { sizeof(mii) };
+            mii.fMask = MIIM_ID | MIIM_SUBMENU;
+            if (GetMenuItemInfoW(miiView.hSubMenu, i, TRUE, &mii) && mii.hSubMenu && mii.wID == FCIDM_MENU_EXPLORE)
+            {
+                mii.fMask = MIIM_ID;
+                mii.wID = 0;
+                SetMenuItemInfoW(miiView.hSubMenu, i, TRUE, &mii);
+            }
+        }
+    }
+
+    // Windows 98 puts the system's name in About; this is Windows
+    ModifyMenuW(hmenu98, IDM_FW_ABOUT, MF_BYCOMMAND | MF_STRING, IDM_FW_ABOUT, L"&About Windows");
+
+    // the menus themselves, moved across
+    while (GetMenuItemCount(hmenu98) > 0)
+    {
+        WCHAR szText[64] = L"";
+        MENUITEMINFOW mii = { sizeof(mii) };
+        mii.fMask = MIIM_ID | MIIM_SUBMENU | MIIM_STRING;
+        mii.dwTypeData = szText;
+        mii.cch = ARRAYSIZE(szText);
+        GetMenuItemInfoW(hmenu98, 0, TRUE, &mii);
+        RemoveMenu(hmenu98, 0, MF_BYPOSITION);
+        if (mii.hSubMenu)
+            TidySeparators(mii.hSubMenu);
+        mii.fMask = MIIM_ID | MIIM_SUBMENU | MIIM_STRING;
+        mii.dwTypeData = szText;
+        InsertMenuItemW(hmenu, GetMenuItemCount(hmenu), TRUE, &mii);
+    }
+    DestroyMenu(hmenu98);
+    return TRUE;
+}
+
+// The frame's menus: Windows 98's own when its files are there, else the
+// same menus written here. The view adds its commands by their FCIDM_MENU_ IDs.
 void CFolderWindow::_AddMenus(HMENU hmenu)
 {
+    if (AddWin98Menus(hmenu))
+        return;
+
     struct POPUP { UINT id; LPCWSTR name; };
     static const POPUP popups[] =
     {
@@ -1119,6 +1327,133 @@ void CFolderWindow::_GoUp()
     if (pidlParent && ILRemoveLastID(pidlParent))
         _Navigate(pidlParent, NAV_NEW);
     ILFree(pidlParent);
+}
+
+void CFolderWindow::_NavigateKnown(REFKNOWNFOLDERID kfid)
+{
+    PIDLIST_ABSOLUTE pidl;
+    if (SUCCEEDED(SHGetKnownFolderIDList(kfid, 0, NULL, &pidl)))
+    {
+        _Navigate(pidl, NAV_NEW);
+        ILFree(pidl);
+    }
+}
+
+// Favorites > Add to Favorites: a shortcut to this folder in the user's
+// Favorites folder, named as the folder, as Windows 98 makes it.
+void CFolderWindow::_AddFavorite()
+{
+    PWSTR pszFavorites = NULL, pszName = NULL;
+    if (_pidl && SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Favorites, KF_FLAG_CREATE, NULL, &pszFavorites)) &&
+        SUCCEEDED(SHGetNameFromIDList(_pidl, SIGDN_NORMALDISPLAY, &pszName)))
+    {
+        WCHAR szName[MAX_PATH];
+        StringCchCopyW(szName, ARRAYSIZE(szName), pszName);
+        PathCleanupSpec(pszFavorites, szName);
+        WCHAR szLink[MAX_PATH];
+        if (PathCombineW(szLink, pszFavorites, szName) && SUCCEEDED(StringCchCatW(szLink, ARRAYSIZE(szLink), L".lnk")))
+        {
+            IShellLinkW* psl;
+            if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl))))
+            {
+                IPersistFile* ppf;
+                if (SUCCEEDED(psl->SetIDList(_pidl)) && SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&ppf))))
+                {
+                    if (SUCCEEDED(ppf->Save(szLink, TRUE)))
+                        SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, szLink, NULL);
+                    ppf->Release();
+                }
+                psl->Release();
+            }
+        }
+    }
+    CoTaskMemFree(pszName);
+    CoTaskMemFree(pszFavorites);
+}
+
+// The Favorites menu below Add and Organize: what is in the Favorites folder.
+void CFolderWindow::_FillFavorites(HMENU hmenu)
+{
+    for (PIDLIST_ABSOLUTE pidl : _favorites)
+        ILFree(pidl);
+    _favorites.clear();
+    while (GetMenuItemCount(hmenu) > 2)
+        DeleteMenu(hmenu, 2, MF_BYPOSITION);
+    AppendMenuW(hmenu, MF_SEPARATOR, 0, NULL);
+
+    PIDLIST_ABSOLUTE pidlFavorites;
+    if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_Favorites, 0, NULL, &pidlFavorites)))
+    {
+        IShellFolder* psf;
+        if (SUCCEEDED(SHBindToObject(NULL, pidlFavorites, NULL, IID_PPV_ARGS(&psf))))
+        {
+            IEnumIDList* penum;
+            if (psf->EnumObjects(_hwnd, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &penum) == S_OK)
+            {
+                PITEMID_CHILD pidlChild;
+                while (penum->Next(1, &pidlChild, NULL) == S_OK && _favorites.size() <= IDM_FAV_LAST - IDM_FAV_FIRST)
+                {
+                    STRRET str;
+                    WCHAR szName[MAX_PATH];
+                    if (SUCCEEDED(psf->GetDisplayNameOf(pidlChild, SHGDN_NORMAL, &str)) &&
+                        SUCCEEDED(StrRetToBufW(&str, pidlChild, szName, ARRAYSIZE(szName))))
+                    {
+                        PIDLIST_ABSOLUTE pidlItem = ILCombine(pidlFavorites, pidlChild);
+                        if (pidlItem)
+                        {
+                            AppendMenuW(hmenu, MF_STRING, IDM_FAV_FIRST + _favorites.size(), szName);
+                            _favorites.push_back(pidlItem);
+                        }
+                    }
+                    ILFree(pidlChild);
+                }
+                penum->Release();
+            }
+            psf->Release();
+        }
+        ILFree(pidlFavorites);
+    }
+    if (_favorites.empty())
+        AppendMenuW(hmenu, MF_STRING | MF_GRAYED, IDM_FW_FAVEMPTY, L"(Empty)");
+}
+
+// A favorite chosen: a folder, or a shortcut to one, opens here; anything
+// else opens as Windows opens it.
+void CFolderWindow::_OpenFavorite(UINT index)
+{
+    if (index >= _favorites.size())
+        return;
+    PCIDLIST_ABSOLUTE pidl = _favorites[index];
+    PIDLIST_ABSOLUTE pidlTarget = NULL;
+    IShellLinkW* psl;
+    if (SUCCEEDED(SHGetUIObjectFromFullPIDL(pidl, _hwnd, IID_PPV_ARGS(&psl))))
+    {
+        psl->GetIDList(&pidlTarget);
+        psl->Release();
+    }
+    PCIDLIST_ABSOLUTE pidlOpen = pidlTarget ? pidlTarget : pidl;
+    SFGAOF attributes = SFGAO_FOLDER;
+    IShellItem* psi;
+    BOOL fFolder = FALSE;
+    if (SUCCEEDED(SHCreateItemFromIDList(pidlOpen, IID_PPV_ARGS(&psi))))
+    {
+        fFolder = psi->GetAttributes(SFGAO_FOLDER, &attributes) == S_OK && (attributes & SFGAO_FOLDER);
+        psi->Release();
+    }
+    if (fFolder)
+    {
+        _Navigate(pidlOpen, NAV_NEW);
+    }
+    else
+    {
+        SHELLEXECUTEINFOW sei = { sizeof(sei) };
+        sei.fMask = SEE_MASK_IDLIST;
+        sei.hwnd = _hwnd;
+        sei.lpIDList = const_cast<LPITEMIDLIST>(static_cast<LPCITEMIDLIST>(pidl));
+        sei.nShow = SW_SHOWNORMAL;
+        ShellExecuteExW(&sei);
+    }
+    ILFree(pidlTarget);
 }
 
 // What was typed in the address bar: a folder opens here, anything else is
@@ -1661,6 +1996,23 @@ void CFolderWindow::_OnCommand(UINT id, WPARAM wParam, LPARAM lParam)
         _Layout();
         return;
     case IDM_FW_ABOUT:      ShellAboutW(_hwnd, L"Windows", NULL, NULL); return;
+    case IDM_FW_REFRESH:    if (_psv) _psv->Refresh(); return;
+    case IDM_FW_MYCOMPUTER: _NavigateKnown(FOLDERID_ComputerFolder); return;
+    case IDM_FW_ADDFAV:     _AddFavorite(); return;
+    case IDM_FW_ORGANIZEFAV: _NavigateKnown(FOLDERID_Favorites); return;
+    case IDM_FW_FAVEMPTY:   return;
+    case IDM_FW_MAPDRIVE:   WNetConnectionDialog(_hwnd, RESOURCETYPE_DISK); return;
+    case IDM_FW_DISCONNECT: WNetDisconnectDialog(_hwnd, RESOURCETYPE_DISK); return;
+    // Windows' own Folder Options, Internet Options and Sync Center
+    case IDM_FW_FOLDEROPTIONS:
+        ShellExecuteW(_hwnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+        return;
+    case IDM_FW_INETOPTIONS:
+        ShellExecuteW(_hwnd, NULL, L"rundll32.exe", L"shell32.dll,Control_RunDLL inetcpl.cpl", NULL, SW_SHOWNORMAL);
+        return;
+    case IDM_FW_SYNCHRONIZE:
+        ShellExecuteW(_hwnd, NULL, L"mobsync.exe", NULL, NULL, SW_SHOWNORMAL);
+        return;
     case IDM_FW_BAR_SEARCH:    _ShowBar(BAR_SEARCH); return;
     case IDM_FW_BAR_FAVORITES: _ShowBar(BAR_FAVORITES); return;
     case IDM_FW_BAR_HISTORY:   _ShowBar(BAR_HISTORY); return;
@@ -1668,6 +2020,12 @@ void CFolderWindow::_OnCommand(UINT id, WPARAM wParam, LPARAM lParam)
     case IDM_FW_BAR_CLOSE:     _ShowBar(BAR_NONE); _Layout(); return;
     case IDM_FW_SEARCH_NOW:    _Search(); return;
     case IDC_SEARCHEDIT:       return;   // its own notices
+    }
+
+    if (id >= IDM_FAV_FIRST && id <= IDM_FAV_LAST)
+    {
+        _OpenFavorite(id - IDM_FAV_FIRST);
+        return;
     }
 
     // a menu's name on the menu bar, chosen from the keyboard
@@ -1684,6 +2042,11 @@ void CFolderWindow::_OnCommand(UINT id, WPARAM wParam, LPARAM lParam)
 
 void CFolderWindow::_OnInitMenuPopup(HMENU hmenu)
 {
+    MENUITEMINFOW mii = { sizeof(mii) };
+    mii.fMask = MIIM_SUBMENU;
+    if (_hmenuBar && GetMenuItemInfoW(_hmenuBar, FCIDM_MENU_FAVORITES, FALSE, &mii) && mii.hSubMenu == hmenu)
+        _FillFavorites(hmenu);
+
     EnableMenuItem(hmenu, IDM_FW_BACK, MF_BYCOMMAND | (_iHistory > 0 ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(hmenu, IDM_FW_FORWARD, MF_BYCOMMAND | (_iHistory + 1 < _history.size() ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(hmenu, IDM_FW_UP, MF_BYCOMMAND | (_pidl && !ILIsEmpty(_pidl) ? MF_ENABLED : MF_GRAYED));
@@ -1944,12 +2307,14 @@ HRESULT CFolderWindow::GetWindow(HWND* phwnd)
 
 HRESULT CFolderWindow::InsertMenusSB(HMENU hmenuShared, LPOLEMENUGROUPWIDTHS lpMenuWidths)
 {
+    int before = GetMenuItemCount(hmenuShared);
     _AddMenus(hmenuShared);
     if (lpMenuWidths)
     {
-        lpMenuWidths->width[0] = 2;     // File, Edit
-        lpMenuWidths->width[2] = 2;     // View, Go
-        lpMenuWidths->width[4] = 1;     // Help
+        int added = GetMenuItemCount(hmenuShared) - before;
+        lpMenuWidths->width[0] = 2;             // File, Edit
+        lpMenuWidths->width[2] = added - 3;     // View, Go, and Favorites and Tools when there
+        lpMenuWidths->width[4] = 1;             // Help
     }
     return S_OK;
 }
@@ -1962,9 +2327,20 @@ HRESULT CFolderWindow::SetMenuSB(HMENU hmenuShared, HOLEMENU, HWND)
 
 HRESULT CFolderWindow::RemoveMenusSB(HMENU hmenuShared)
 {
-    static const UINT ids[] = { FCIDM_MENU_FILE, FCIDM_MENU_EDIT, FCIDM_MENU_VIEW, FCIDM_MENU_EXPLORE, FCIDM_MENU_HELP };
-    for (UINT id : ids)
-        DeleteMenu(hmenuShared, id, MF_BYCOMMAND);
+    static const UINT ids[] = { FCIDM_MENU_FILE, FCIDM_MENU_EDIT, FCIDM_MENU_VIEW, FCIDM_MENU_EXPLORE,
+        FCIDM_MENU_FAVORITES, FCIDM_MENU_TOOLS, FCIDM_MENU_HELP };
+    // the menus on the bar itself, not submenus sharing an ID (View > Go To)
+    for (int i = GetMenuItemCount(hmenuShared) - 1; i >= 0; i--)
+    {
+        UINT id = GetMenuItemID(hmenuShared, i);
+        MENUITEMINFOW mii = { sizeof(mii) };
+        mii.fMask = MIIM_ID;
+        if (GetMenuItemInfoW(hmenuShared, i, TRUE, &mii))
+            id = mii.wID;
+        for (UINT idOurs : ids)
+            if (id == idOurs)
+                DeleteMenu(hmenuShared, i, MF_BYPOSITION);
+    }
     return S_OK;
 }
 

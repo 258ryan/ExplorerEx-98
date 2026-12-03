@@ -67,6 +67,11 @@ menu = [
 ]
 with open(os.path.join(out, 'browselc.rc'), 'w') as f:
     f.write('266 MENUEX\nBEGIN\n%s\nEND\n' % '\n'.join(menu))
+    # the Toolbars submenu's items, at 98's numbers
+    f.write('264 MENUEX\nBEGIN\n%s\nEND\n' % popup('', 0, [item('&Menu Bar', 0xA20A),
+        item('&Standard Buttons', 0xA204), item('&Address Bar', 0xA205), item('&Links', 0xA206),
+        'MENUITEM "", 41480, 0x800', item('&Customize...', 0xA21D), item('&Text Labels', 0xA207),
+        item('&Go Button', 0xA20B)]))
 
 # shell32: the folder view's menu (216) and the status bar strings, in our own words
 def sub(text, number, children):
