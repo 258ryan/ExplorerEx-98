@@ -179,6 +179,7 @@ private:
     void _CreateStandardButtons();
     void _SetMenuBar(HMENU hmenu);
     void _SizeMenuBand();
+    BOOL _MenuBandEvent(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT* plres);
     void _HistoryMenu(int delta, const RECT& rcButton);
     void _ViewsMenu(const RECT& rcButton);
     void _NextView();
@@ -221,6 +222,7 @@ private:
     IShellMenu* _psmBar;
     IMenuBand* _pmbBar;
     IDeskBand* _pdbBar;
+    IWinEventHandler* _pwehBar;     // its toolbar's notices, which a band's host hands it
     HWND _hwndMenuBar;              // its window
     HMENU _hmenuBar;                // the menu it shows: the frame's, or the one merged with the view's
 
@@ -244,7 +246,7 @@ CFolderWindow::CFolderWindow() :
     _iHistory(0), _fExplore(FALSE), _pnstc(NULL), _hwndTree(NULL), _dwTreeCookie(0),
     _cxTree(CX_TREE_DEFAULT), _fSyncingTree(FALSE), _fDragSplitter(FALSE), _bar(BAR_NONE),
     _hwndBarTitle(NULL), _hwndBarClose(NULL), _hwndSearchLabel(NULL), _hwndSearchEdit(NULL), _hwndSearchGo(NULL),
-    _hfontMarlett(NULL), _psmBar(NULL), _pmbBar(NULL), _pdbBar(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL),
+    _hfontMarlett(NULL), _psmBar(NULL), _pmbBar(NULL), _pdbBar(NULL), _pwehBar(NULL), _hwndMenuBar(NULL), _hmenuBar(NULL),
     _himlCold(NULL), _himlHot(NULL), _fTextLabels(TRUE), _iViewsImage(0),
     _hwndBrand(NULL), _hbmBrand(NULL), _cxBrand(0), _cBrandFrames(0), _iBrandFrame(0), _cBrandTicks(0)
 {
@@ -550,6 +552,7 @@ void CFolderWindow::_CreateMenuBar()
         return;
     }
     _psmBar->QueryInterface(IID_PPV_ARGS(&_pmbBar));
+    _psmBar->QueryInterface(IID_PPV_ARGS(&_pwehBar));
     ClassicLook(_hwndMenuBar);
     _hmenuBar = _hmenuFrame;
 
@@ -579,6 +582,17 @@ void CFolderWindow::_SizeMenuBand()
     rbbi.cyMinChild = dbi.ptMinSize.y > 0 ? dbi.ptMinSize.y : dbi.ptActual.y;
     rbbi.cxIdeal = dbi.ptActual.x;
     SendMessage(_hwndRebar, RB_SETBANDINFOW, index, (LPARAM)&rbbi);
+}
+
+// The menu band's toolbar tells its parent, the rebar, of clicks and drawing; the
+// rebar passes that on to the frame, which hands it to the band, as Windows' own
+// band hosts do. Without it the menu band cannot open its menus.
+BOOL CFolderWindow::_MenuBandEvent(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT* plres)
+{
+    *plres = 0;
+    if (!_pwehBar || !hwnd || _pwehBar->IsWindowOwner(hwnd) != S_OK)
+        return FALSE;
+    return _pwehBar->OnWinEvent(hwnd, uMsg, wParam, lParam, plres) == S_OK;
 }
 
 void CFolderWindow::_SetMenuBar(HMENU hmenu)
@@ -2086,6 +2100,11 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_COMMAND:
+    {
+        LRESULT lres;
+        if (lParam && _MenuBandEvent((HWND)lParam, uMsg, wParam, lParam, &lres))
+            return lres;
+    }
         if (lParam && (HWND)lParam == _hwndAddress)
             return 0;   // the address bar's own notices
         _OnCommand(LOWORD(wParam), wParam, lParam);
@@ -2094,6 +2113,9 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_NOTIFY:
     {
         NMHDR* pnm = reinterpret_cast<NMHDR*>(lParam);
+        LRESULT lres;
+        if (_MenuBandEvent(pnm->hwndFrom, uMsg, wParam, lParam, &lres))
+            return lres;
         if (pnm->hwndFrom == _hwndAddress && pnm->code == CBEN_ENDEDITW)
         {
             NMCBEENDEDITW* pend = reinterpret_cast<NMCBEENDEDITW*>(lParam);
@@ -2171,6 +2193,9 @@ LRESULT CFolderWindow::_WndProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         if (_pmbBar)
             _pmbBar->Release();
         _pmbBar = NULL;
+        if (_pwehBar)
+            _pwehBar->Release();
+        _pwehBar = NULL;
         if (_psmBar)
         {
             IUnknown_SetSite(_psmBar, NULL);
