@@ -236,20 +236,6 @@ HRESULT ReadExplorerHookCache(PCWSTR directory, ExplorerHookCache* cache)
     return S_OK;
 }
 
-PCWSTR SystemModuleFile(PCWSTR name)
-{
-    if (name && _wcsicmp(name, L"ExplorerFrame.dll") == 0)
-    {
-        WCHAR path[MAX_PATH];
-        const UINT length = GetSystemDirectoryW(path, ARRAYSIZE(path));
-        if (length && length < ARRAYSIZE(path) &&
-            SUCCEEDED(StringCchCatW(path, ARRAYSIZE(path), L"\\ExplorerFrame_orig.dll")) &&
-            GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
-            return L"ExplorerFrame_orig.dll";
-    }
-    return name;
-}
-
 HRESULT ReadShell32HookCache(PCWSTR directory, Shell32HookCache* cache)
 {
     if (!directory || !cache) return E_INVALIDARG;

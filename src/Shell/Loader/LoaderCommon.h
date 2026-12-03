@@ -71,10 +71,6 @@ constexpr WCHAR ImmersiveMenuHookCacheName[] = L"immersive-menu-hook.bin";
 static_assert(sizeof(ImmersiveMenuHook) == 80, "Unexpected menu hook layout");
 static_assert(sizeof(ImmersiveMenuHookCache) == 408, "Unexpected menu cache layout");
 
-// The file in System32 holding a module's code. ExplorerEx's own ExplorerFrame.dll
-// takes the place of Windows' one, which is then ExplorerFrame_orig.dll.
-PCWSTR SystemModuleFile(PCWSTR name);
-
 HRESULT GetExplorerExDirectory(WCHAR (&path)[MAX_PATH]);
 // dll=false requires an executable image, dll=true a DLL.
 HRESULT ReadExplorerImageIdentity(PCWSTR path, ExplorerImageIdentity* identity,

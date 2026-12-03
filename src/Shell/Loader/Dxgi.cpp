@@ -226,7 +226,7 @@ static HRESULT InstallImmersiveMenuHooks(PCWSTR directory)
         // This bootstrap runs outside DllMain. Acquire our own reference even
         // when a DLL is already mapped, so a later FreeLibrary cannot unhook it.
         HMODULE module = i == 0 ? GetModuleHandleW(nullptr) :
-            LoadLibraryExW(SystemModuleFile(name), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         PCWSTR operation = L"module load failed";
         hr = module ? S_OK : HRESULT_FROM_WIN32(GetLastError());
         if (module)

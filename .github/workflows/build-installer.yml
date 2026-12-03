@@ -24,11 +24,6 @@ jobs:
       with:
         name: ExplorerEx-${{ env.COMMIT_SHORT_SHA }}
         path: ${{ env.BUILD_DIR }}
-    - name: Download ExplorerFrame.dll (Windows 98 shell)
-      uses: actions/download-artifact@v4
-      with:
-        name: win98-explorerframe
-        path: ${{ github.workspace }}\folders
     - name: Install NSIS
       run: |
         if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
@@ -38,7 +33,6 @@ jobs:
       run: >
         makensis
         /DBUILDDIR=${{ env.BUILD_DIR }}
-        /DFOLDERDIR=${{ github.workspace }}\folders
         /DSRCDIR=${{ github.workspace }}\src\Shell\Loader
         /DOUTDIR=${{ env.BUILD_DIR }}
         ${{ github.workspace }}\src\Shell\Loader\ExplorerEx-Setup.nsi

@@ -128,6 +128,69 @@ UninstPage instfiles
     Delete /REBOOTOK "$R3"
 !macroend
 
+; The ReactOS-based library earlier versions put in System32 as ExplorerFrame.dll
+; is taken out: what it registered for this user is removed and Windows' own
+; ExplorerFrame.dll goes back in its place, with its owner and permissions.
+!macro RemoveReactOSFrame
+    ${If} ${FileExists} "$INSTDIR\FolderWindows\changes"
+        ; (what it registered is removed here, not by calling it: rundll32
+        ; shows an error when a build of it lacks the entry)
+        DeleteRegKey HKCU "Software\Classes\Folder\shell\open"
+        DeleteRegKey HKCU "Software\Classes\Folder\shell\explore"
+        DeleteRegKey HKCU "Software\Classes\Folder\shell\opennewwindow"
+        DeleteRegKey HKCU "Software\Classes\Folder\shell\pintohome"
+        DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\Display"
+        DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\Personalize"
+        DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\Win98Properties"
+        DeleteRegKey HKCU "Software\Classes\CLSID\{8E1B2C5A-3D7F-4B0E-9C41-6A2F98E0D001}"
+        DeleteRegKey HKCU "Software\Classes\CLSID\{8E1B2C5A-3D7F-4B0E-9C41-6A2F98E0D002}"
+        DeleteRegKey HKCU "Software\Classes\Directory\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
+        DeleteRegKey HKCU "Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
+        DeleteRegKey HKCU "Software\Classes\CLSID\{21EC2020-3AEA-1069-A2DD-08002B30309D}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
+        DeleteRegKey HKCU "Software\Classes\CLSID\{2227A280-3AEA-1069-A2DE-08002B30309D}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
+        !insertmacro Unblock "{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}"
+        !insertmacro Unblock "{F81E9010-6EA4-11CE-A7FF-00AA003CA9F6}"
+        !insertmacro Unblock "{3DAD6C5D-2167-4CAE-9914-F99E41C12CFA}"
+        !insertmacro Unblock "{596AB062-B4D2-4215-9F74-E9109B0A8153}"
+        !insertmacro Unblock "{7AD84985-87B4-4A16-BE58-8B72A5B390F7}"
+        !insertmacro Unblock "{470C0EBD-5D73-4D58-9CED-E91E22E23282}"
+        !insertmacro Unblock "{90AA3A4E-1CBA-4233-B8BB-535773D48449}"
+        !insertmacro Unblock "{09A47860-11B0-4DA5-AFA5-26D86198A780}"
+        !insertmacro Unblock "{1D27F844-3A1F-4410-85AC-14651078412D}"
+        DeleteRegValue HKLM "SOFTWARE\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_SECURITYBAND" "explorer.exe"
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Win98DesktopStarting"
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ROS98DesktopStarting"
+        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+    ${EndIf}
+    ; its files; the user's Windows 98 files (Win98Res) stay
+    RMDir /r "$INSTDIR\FolderWindows\changes"
+    Delete "$INSTDIR\FolderWindows\*.cmd"
+    Delete "$INSTDIR\FolderWindows\*.ps1"
+    Delete "$INSTDIR\FolderWindows\*.dll"
+    Delete "$INSTDIR\FolderWindows\*.manifest"
+    Delete "$INSTDIR\FolderWindows\debuglog.exe"
+    Delete "$INSTDIR\FolderWindows\SOURCE.txt"
+    Delete "$INSTDIR\FolderWindows\COPYING*"
+
+    ${If} ${FileExists} "$SYSDIR\ExplorerFrame_orig.dll"
+        !insertmacro IsOurFrame "$SYSDIR\ExplorerFrame.dll"
+        ${If} $R0 == 1
+            !insertmacro SetAside "$SYSDIR\ExplorerFrame.dll"
+        ${EndIf}
+        ${If} ${FileExists} "$SYSDIR\ExplorerFrame.dll"
+            ; Windows Update already put its own back: the saved copy is older.
+            !insertmacro SetAside "$SYSDIR\ExplorerFrame_orig.dll"
+        ${Else}
+            Rename "$SYSDIR\ExplorerFrame_orig.dll" "$SYSDIR\ExplorerFrame.dll"
+            ${If} ${FileExists} "$INSTDIR\ExplorerFrame.acl"
+                nsExec::ExecToLog 'icacls "$SYSDIR" /restore "$INSTDIR\ExplorerFrame.acl"'
+            ${EndIf}
+            nsExec::ExecToLog 'icacls "$SYSDIR\ExplorerFrame.dll" /setowner "NT SERVICE\TrustedInstaller"'
+        ${EndIf}
+    ${EndIf}
+    Delete "$INSTDIR\ExplorerFrame.acl"
+!macroend
+
 ;--------------------------------
 ; Installer
 
@@ -209,12 +272,11 @@ Section "ExplorerEx Core" SecCore
 SectionEnd
 
 ;--------------------------------
-; Windows 98 folder windows, desktop and dialogs: one library, built by the
-; rosprobe workflow from ReactOS, which takes the place of Windows'
-; ExplorerFrame.dll in System32. FolderWindows keeps its data and scripts.
+; ExplorerEx's desktop and the user's Windows 98 files, and the removal of what
+; earlier versions installed for their folder windows.
 
-Section "Windows 98 folder windows" SecFolders
-    ; An earlier Folder98 registration would take folder opening away from these.
+Section "-Desktop and Windows 98 files" SecDesktop
+    ; An earlier Folder98 registration would take folder opening away from ExplorerEx.
     ${If} ${FileExists} "$INSTDIR\Folder98.exe"
         DeleteRegKey HKCU "Software\Classes\Folder\shell\open"
         DeleteRegKey HKCU "Software\Classes\Directory\shell\open"
@@ -224,12 +286,9 @@ Section "Windows 98 folder windows" SecFolders
     ${EndIf}
     nsExec::ExecToLog 'taskkill /F /IM filebrowser.exe'
 
-    ; No Internet Explorer "restricted this file" bar over the web view: Windows 98
-    ; has none. What Explorer blocks in local pages stays blocked.
-    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_SECURITYBAND" "explorer.exe" 0
+    !insertmacro RemoveReactOSFrame
 
     ; A desktop that failed to start last time gets another try.
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Win98DesktopStarting"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ExplorerExDesktopStarting"
 
     ; The desktop icons of Windows 98, under its names. Uninstalling removes these.
@@ -245,96 +304,27 @@ Section "Windows 98 folder windows" SecFolders
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" "{645FF040-5081-101B-9F08-00AA002F954E}" 0
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}" 1
 
-    ; The library's names in earlier versions
-    Delete "$INSTDIR\FolderWindows\ros98ui.dll"
-    Delete "$INSTDIR\FolderWindows\ros98ui.sxs.manifest"
-    Delete "$INSTDIR\FolderWindows\ros98host.manifest"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ROS98DesktopStarting"
-
-    ; Before the library was ExplorerFrame.dll
-    Delete "$INSTDIR\FolderWindows\win98ui.dll"
-    Delete "$INSTDIR\FolderWindows\win98ui.sxs.manifest"
-    Delete "$INSTDIR\FolderWindows\win98host.manifest"
-
-    SetOutPath "$INSTDIR\FolderWindows"
-    File "${FOLDERDIR}\stop-using-for-folders.cmd"
-    File "${FOLDERDIR}\diagnose.cmd"
-    File "${FOLDERDIR}\diagnose.ps1"
-    File "${FOLDERDIR}\debuglog.exe"
-    File "${FOLDERDIR}\SOURCE.txt"
-    File "${FOLDERDIR}\COPYING*"
-    SetOutPath "$INSTDIR\FolderWindows\changes"
-    File "${FOLDERDIR}\changes\*.patch"
-
-    ; The Windows 98 files are the user's own. The public build never contains
-    ; them; tools/make-installer.sh embeds them (WIN98RES) on the user's computer.
+    ; The Windows 98 files are the user's own: the taskbar and Start menu take
+    ; their pictures from them. The public build never contains them;
+    ; tools/make-installer.sh embeds them (WIN98RES) on the user's computer.
 !ifdef WIN98RES
     SetOutPath "$INSTDIR\FolderWindows\Win98Res"
     File /r "${WIN98RES}\*.*"
 !else
     ; Without them inside, copy them from a Win98Res folder placed beside Setup.
-    ${If} ${FileExists} "$EXEDIR\Win98Res\BROWSEUI.DLL"
+    ${If} ${FileExists} "$EXEDIR\Win98Res\*.*"
         DetailPrint "Copying your Windows 98 files..."
+        CreateDirectory "$INSTDIR\FolderWindows"
         CopyFiles /SILENT "$EXEDIR\Win98Res" "$INSTDIR\FolderWindows"
     ${EndIf}
-    ${IfNot} ${FileExists} "$INSTDIR\FolderWindows\Win98Res\BROWSEUI.DLL"
-        MessageBox MB_OK|MB_ICONINFORMATION "The folder windows need your Windows 98 files.$\n$\nPut the Win98Res folder beside this installer and run it again, or copy it into $INSTDIR\FolderWindows and log on again. Until then Windows opens folders as before." /SD IDOK
-    ${EndIf}
 !endif
-
-    ; ExplorerEx's ExplorerFrame.dll takes the place of Windows' own, which is kept
-    ; beside it as ExplorerFrame_orig.dll: every folder window Windows opens comes
-    ; to the Windows 98 windows, the classes the library has are its own, and the
-    ; rest (breadcrumb bar, navigation tree, search box...) stay Windows'.
-    ; Renamed, never written into: System32's file is a hard link to Windows'
-    ; component store. Only the 64-bit copy; SysWOW64 is left alone.
-    DetailPrint "Putting ExplorerEx's ExplorerFrame.dll in place..."
-    SetOutPath "$PLUGINSDIR"
-    File "${FOLDERDIR}\ExplorerFrame.dll"
-    !insertmacro IsOurFrame "$SYSDIR\ExplorerFrame.dll"
-    ${If} $R0 == 1
-        ; From an earlier install
-        !insertmacro SetAside "$SYSDIR\ExplorerFrame.dll"
-    ${ElseIf} ${FileExists} "$SYSDIR\ExplorerFrame.dll"
-        ; Windows' own: first install, or Windows Update put it back
-        ${If} ${FileExists} "$SYSDIR\ExplorerFrame_orig.dll"
-            !insertmacro TakeOwnership "$SYSDIR\ExplorerFrame_orig.dll"
-            !insertmacro SetAside "$SYSDIR\ExplorerFrame_orig.dll"
-        ${EndIf}
-        nsExec::ExecToLog 'icacls "$SYSDIR\ExplorerFrame.dll" /save "$INSTDIR\ExplorerFrame.acl"'
-        !insertmacro TakeOwnership "$SYSDIR\ExplorerFrame.dll"
-        ClearErrors
-        Rename "$SYSDIR\ExplorerFrame.dll" "$SYSDIR\ExplorerFrame_orig.dll"
-        ${If} ${Errors}
-            DetailPrint "Could not rename Windows' ExplorerFrame.dll; Windows keeps its own folder windows."
-        ${EndIf}
-    ${EndIf}
-    ${If} ${FileExists} "$SYSDIR\ExplorerFrame_orig.dll"
-    ${AndIfNot} ${FileExists} "$SYSDIR\ExplorerFrame.dll"
-        ClearErrors
-        CopyFiles /SILENT "$PLUGINSDIR\ExplorerFrame.dll" "$SYSDIR\ExplorerFrame.dll"
-        ${If} ${Errors}
-            ; Nothing would serve ExplorerFrame at all: put Windows' back.
-            Rename "$SYSDIR\ExplorerFrame_orig.dll" "$SYSDIR\ExplorerFrame.dll"
-            MessageBox MB_OK|MB_ICONEXCLAMATION "ExplorerFrame.dll could not be replaced. Windows keeps its own folder windows." /SD IDOK
-        ${EndIf}
-    ${EndIf}
-
-    ; Folder Options' advanced settings as Windows 98 registers them, from the
-    ; script inside the user's shdoc401.dll. Windows' own list is kept for uninstall.
-    !insertmacro IsOurFrame "$SYSDIR\ExplorerFrame.dll"
-    ${If} $R0 == 1
-    ${AndIf} ${FileExists} "$INSTDIR\FolderWindows\Win98Res\SHDOC401.DLL"
-        nsExec::ExecToLog '"$SYSDIR\rundll32.exe" "$SYSDIR\ExplorerFrame.dll",Win98RegisterSettings'
-        Pop $0
-    ${EndIf}
 SectionEnd
 
 ;--------------------------------
 ; ExplorerEx's own folder windows: folders that any program opens, explores or
 ; opens in a new window go to them, through ExplorerEx.Shell32.dll's verb handler
-; (see src\Shell\Inc\FolderOpen.h). Written after the section above, which may
-; clear older folder verbs.
+; (see src\Shell\Inc\FolderOpen.h). Written after the section above, which
+; clears older folder verbs.
 
 !define FOLDEROPEN_CLSID "{D938119F-B8E1-44DE-BE7A-FCE71378FC3C}"
 
@@ -424,57 +414,9 @@ Section "Uninstall"
         Delete "$INSTDIR\Folder98.exe"
     ${EndIf}
 
-    ; Undo what the folder windows write for this user, and remove them
-    ${If} ${FileExists} "$INSTDIR\FolderWindows"
-        !insertmacro IsOurFrame "$SYSDIR\ExplorerFrame.dll"
-        ${If} $R0 == 1
-            nsExec::ExecToLog '"$SYSDIR\rundll32.exe" "$SYSDIR\ExplorerFrame.dll",Win98UnregisterSettings'
-            Pop $0
-        ${EndIf}
-        DeleteRegKey HKCU "Software\Classes\Folder\shell\open"
-        DeleteRegKey HKCU "Software\Classes\Folder\shell\explore"
-        DeleteRegKey HKCU "Software\Classes\Folder\shell\opennewwindow"
-        DeleteRegKey HKCU "Software\Classes\Folder\shell\pintohome"
-        DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\Display"
-        DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\Personalize"
-        DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\Win98Properties"
-        DeleteRegKey HKCU "Software\Classes\CLSID\{8E1B2C5A-3D7F-4B0E-9C41-6A2F98E0D001}"
-        DeleteRegKey HKCU "Software\Classes\CLSID\{8E1B2C5A-3D7F-4B0E-9C41-6A2F98E0D002}"
-        DeleteRegKey HKCU "Software\Classes\Directory\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
-        DeleteRegKey HKCU "Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
-        DeleteRegKey HKCU "Software\Classes\CLSID\{21EC2020-3AEA-1069-A2DD-08002B30309D}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
-        DeleteRegKey HKCU "Software\Classes\CLSID\{2227A280-3AEA-1069-A2DE-08002B30309D}\shellex\ExtShellFolderViews\{5984FFE0-28D4-11CF-AE66-08002B2E1262}"
-        !insertmacro Unblock "{E2BF9676-5F8F-435C-97EB-11607A5BEDF7}"
-        !insertmacro Unblock "{F81E9010-6EA4-11CE-A7FF-00AA003CA9F6}"
-        !insertmacro Unblock "{3DAD6C5D-2167-4CAE-9914-F99E41C12CFA}"
-        !insertmacro Unblock "{596AB062-B4D2-4215-9F74-E9109B0A8153}"
-        !insertmacro Unblock "{7AD84985-87B4-4A16-BE58-8B72A5B390F7}"
-        !insertmacro Unblock "{470C0EBD-5D73-4D58-9CED-E91E22E23282}"
-        !insertmacro Unblock "{90AA3A4E-1CBA-4233-B8BB-535773D48449}"
-        !insertmacro Unblock "{09A47860-11B0-4DA5-AFA5-26D86198A780}"
-        !insertmacro Unblock "{1D27F844-3A1F-4410-85AC-14651078412D}"
-        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-    ${EndIf}
+    ; What earlier versions installed for their folder windows, if still there
+    !insertmacro RemoveReactOSFrame
     RMDir /r "$INSTDIR\FolderWindows"
-
-    ; Windows' ExplorerFrame.dll back in its place, with its owner and permissions
-    ${If} ${FileExists} "$SYSDIR\ExplorerFrame_orig.dll"
-        !insertmacro IsOurFrame "$SYSDIR\ExplorerFrame.dll"
-        ${If} $R0 == 1
-            !insertmacro SetAside "$SYSDIR\ExplorerFrame.dll"
-        ${EndIf}
-        ${If} ${FileExists} "$SYSDIR\ExplorerFrame.dll"
-            ; Windows Update already put its own back: the saved copy is older.
-            !insertmacro SetAside "$SYSDIR\ExplorerFrame_orig.dll"
-        ${Else}
-            Rename "$SYSDIR\ExplorerFrame_orig.dll" "$SYSDIR\ExplorerFrame.dll"
-            ${If} ${FileExists} "$INSTDIR\ExplorerFrame.acl"
-                nsExec::ExecToLog 'icacls "$SYSDIR" /restore "$INSTDIR\ExplorerFrame.acl"'
-            ${EndIf}
-            nsExec::ExecToLog 'icacls "$SYSDIR\ExplorerFrame.dll" /setowner "NT SERVICE\TrustedInstaller"'
-        ${EndIf}
-    ${EndIf}
-    Delete "$INSTDIR\ExplorerFrame.acl"
 
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" "{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
     DeleteRegKey HKCU "Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
@@ -484,9 +426,7 @@ Section "Uninstall"
     DeleteRegKey HKCU "Software\Classes\CLSID\{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" "{645FF040-5081-101B-9F08-00AA002F954E}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "Win98DesktopStarting"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ExplorerExDesktopStarting"
-    DeleteRegValue HKLM "SOFTWARE\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_SECURITYBAND" "explorer.exe"
 
     ; Remove payload directory
     RMDir /r "$INSTDIR\en-US"

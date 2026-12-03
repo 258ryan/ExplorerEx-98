@@ -68,14 +68,9 @@ jobs:
         path: |
           .\build\bin\ReleaseDLL\x64\
 
-  # ExplorerFrame.dll: the Windows 98 shell (ReactOS based), which the installer
-  # puts in System32 in the place of Windows' own.
-  explorerframe:
-    uses: ./.github/workflows/rosprobe.yml
-
   # Separate workflow, runs only after the jobs above have uploaded their artifacts.
   installer:
-    needs: [ build-releasedll, explorerframe ]
+    needs: [ build-releasedll ]
     uses: ./.github/workflows/build-installer.yml
 
   try-in-explorer:

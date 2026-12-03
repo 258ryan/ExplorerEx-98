@@ -559,7 +559,7 @@ int wmain(int argc, wchar_t** argv)
             PCWSTR name = ImmersiveMenuModuleNames[i];
             wprintf(L"Preparing immersive-menu hook for %s.\n", name);
             WCHAR modulePath[MAX_PATH]{};
-            hr = StringCchPrintfW(modulePath, ARRAYSIZE(modulePath), L"%s\\%s", system, SystemModuleFile(name));
+            hr = StringCchPrintfW(modulePath, ARRAYSIZE(modulePath), L"%s\\%s", system, name);
             if (FAILED(hr))
             {
                 Fail(MenuFixError, L"Resolving immersive-menu image path", hr);

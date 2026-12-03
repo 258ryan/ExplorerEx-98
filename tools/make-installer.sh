@@ -35,13 +35,11 @@ payload=$(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts?per_page=100"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 gh run download "$run" -n "$payload" -D "$work/payload"
-gh run download "$run" -n ros-folder-window -D "$work/folders"
 
 out=$(realpath -m -- "${2:-$HOME/Downloads/ExplorerEx-Setup-${payload#ExplorerEx-}-with98}")
 mkdir -p "$out"
 "$makensis" -V2 \
     "-DBUILDDIR=$work/payload" \
-    "-DFOLDERDIR=$work/folders" \
     "-DSRCDIR=$repo/src/Shell/Loader" \
     "-DWIN98RES=$res" \
     "-DOUTDIR=$out" \
