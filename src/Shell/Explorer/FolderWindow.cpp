@@ -354,6 +354,12 @@ static HMODULE Win98Browseui()
 #define WIN98_LOGO_26       305
 #define WIN98_LOGO_22       306
 
+// Measured on Windows 98's own folder window (its browseui and comctl32,
+// run as they are): the bands have no space around what is in them (the
+// menu row is 22 pixels inside), and the logo is the 22-pixel one, centred
+// in a band 38 pixels wide filled with the logo's own background.
+#define CX_BRAND_BAND       38
+
 // pictures in those strips
 #define W98_BACK        0
 #define W98_FORWARD     1
@@ -438,7 +444,7 @@ void CFolderWindow::_CreateBars()
         GetWindowRect(hwndCombo ? hwndCombo : _hwndAddress, &rcCombo);
         REBARBANDINFOW band = { sizeof(band) };
         band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_TEXT | RBBIM_ID;
-        band.fStyle = RBBS_BREAK | RBBS_CHILDEDGE | RBBS_GRIPPERALWAYS;
+        band.fStyle = RBBS_BREAK | RBBS_GRIPPERALWAYS;
         band.lpText = const_cast<LPWSTR>(L"Address");
         band.hwndChild = _hwndAddress;
         band.cxMinChild = 100;
@@ -487,7 +493,7 @@ void CFolderWindow::_CreateMenuBar()
 
     REBARBANDINFOW band = { sizeof(band) };
     band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_ID;
-    band.fStyle = RBBS_CHILDEDGE | RBBS_GRIPPERALWAYS;
+    band.fStyle = RBBS_GRIPPERALWAYS;
     band.hwndChild = _hwndMenuBar;
     band.wID = BAND_MENU;
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
@@ -524,8 +530,7 @@ void CFolderWindow::_SetMenuBar(HMENU hmenu)
 // own pictures; it turns while a folder opens. Without those, no logo.
 void CFolderWindow::_CreateBrand()
 {
-    // the large logo with text labels, as Windows 98 shows it; the middle one without
-    _LoadBrand(_fTextLabels ? 38 : 26);
+    _LoadBrand(22);
     if (!_hbmBrand)
         return;
 
@@ -540,7 +545,7 @@ void CFolderWindow::_CreateBrand()
         RegisterClassExW(&wc);
     }
     _hwndBrand = CreateWindowExW(0, L"ExplorerEx.Brand", NULL, WS_CHILD | WS_VISIBLE,
-        0, 0, _cxBrand, _cxBrand, _hwndRebar, (HMENU)(UINT_PTR)IDC_BRAND, hinstCabinet, NULL);
+        0, 0, CX_BRAND_BAND, _cxBrand, _hwndRebar, (HMENU)(UINT_PTR)IDC_BRAND, hinstCabinet, NULL);
     if (!_hwndBrand)
         return;
     SetWindowLongPtr(_hwndBrand, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
@@ -549,7 +554,7 @@ void CFolderWindow::_CreateBrand()
     band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_ID | RBBIM_SIZE;
     band.fStyle = RBBS_FIXEDSIZE | RBBS_NOGRIPPER;
     band.hwndChild = _hwndBrand;
-    band.cxMinChild = band.cx = _cxBrand;
+    band.cxMinChild = band.cx = CX_BRAND_BAND;
     band.cyMinChild = _cxBrand;
     band.wID = BAND_BRAND;
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
@@ -581,7 +586,7 @@ void CFolderWindow::_LoadBrand(int cx)
     {
         REBARBANDINFOW band = { sizeof(band) };
         band.fMask = RBBIM_CHILDSIZE | RBBIM_SIZE;
-        band.cxMinChild = band.cx = _cxBrand;
+        band.cxMinChild = band.cx = CX_BRAND_BAND;
         band.cyMinChild = _cxBrand;
         SendMessage(_hwndRebar, RB_SETBANDINFOW, index, (LPARAM)&band);
     }
@@ -600,6 +605,10 @@ LRESULT CALLBACK CFolderWindow::s_BrandProc(HWND hwnd, UINT uMsg, WPARAM wParam,
         GetClientRect(hwnd, &rc);
         HDC hdcMem = CreateCompatibleDC(hdc);
         HGDIOBJ old = SelectObject(hdcMem, pfw->_hbmBrand);
+        // the band around the logo in the logo's own background
+        HBRUSH hbr = CreateSolidBrush(GetPixel(hdcMem, 0, 0));
+        FillRect(hdc, &rc, hbr);
+        DeleteObject(hbr);
         int x = (rc.right - pfw->_cxBrand) / 2, y = (rc.bottom - pfw->_cxBrand) / 2;
         BitBlt(hdc, x, y, pfw->_cxBrand, pfw->_cxBrand, hdcMem, 0, pfw->_iBrandFrame * pfw->_cxBrand, SRCCOPY);
         SelectObject(hdcMem, old);
@@ -693,7 +702,7 @@ void CFolderWindow::_CreateStandardButtons()
 
     REBARBANDINFOW band = { sizeof(band) };
     band.fMask = RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_STYLE | RBBIM_ID;
-    band.fStyle = RBBS_BREAK | RBBS_CHILDEDGE | RBBS_GRIPPERALWAYS;
+    band.fStyle = RBBS_BREAK | RBBS_GRIPPERALWAYS;
     band.hwndChild = _hwndToolbar;
     band.wID = BAND_TOOLBAR;
     SendMessage(_hwndRebar, RB_INSERTBANDW, (WPARAM)-1, (LPARAM)&band);
@@ -721,7 +730,6 @@ void CFolderWindow::_SetTextLabels(BOOL fLabels)
     }
     SendMessage(_hwndToolbar, TB_SETBUTTONSIZE, 0, 0);
     _SizeBand(BAND_TOOLBAR, _hwndToolbar);
-    _LoadBrand(fLabels ? 38 : 26);
     _Layout();
 }
 
